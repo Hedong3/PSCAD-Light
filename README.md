@@ -6,6 +6,32 @@
 
 [详细指南](docs/GUIDE.md) · [架构概览](docs/ARCHITECTURE.md)
 
+## 能力与权限边界
+
+| 能力 | 权限范围 | 入口 |
+| --- | --- | --- |
+| 只读实验复查 MCP | 仅读归档或工程旁 `.pscad-light/`，不改工程、不执行脚本 | `serve` / `serve-project` / `read` |
+| 记录与脚本冻结 | 仅写入 `.pscad-light/` 侧目录，不修改原始工程文件 | `Capture` / `publish` / `freeze` / `verify` |
+| 按需交互探索 | 在目标 Python 子进程中执行用户传入代码（状态写入 `.pscad-light/runs/_repl/`） | `repl start/exec/status/stop` |
+| 客户端配置投放 | 修改指定 Agent 的 MCP 注册与技能目录 | `setup` / `install-skill` |
+
+`serve <archive> <pin>` 校验单个笔记的固定修订摘要（`<pin>`），适合跨会话或独立交付时的强固定复查；`serve-project` 按当前工作目录只读发现工程旁 `.pscad-light/` 中的全部可复查案例，适合工作区日常浏览。
+
+## 零 PSCAD 快速体验
+
+克隆仓库并安装依赖后，无需 PSCAD 或许可即可在 3 步内体验完整闭环：
+
+```powershell
+# 1. 运行合成归档示例（临时目录自动清理，输出 notebook / experiment / waveform 摘要 JSON）
+python -B examples/quickstart.py
+
+# 2. 用 CLI 只读读取已有归档与固定修订
+pscad-light read <archive> <pin> notebook
+
+# 3. 启动固定修订只读 MCP 服务（供支持 stdio MCP 的客户端接入）
+pscad-light serve <archive> <pin>
+```
+
 ## 核心功能
 
 - **只读实验复查 MCP**：提供 `notebook`、`experiment`、`evidence`、`waveform` 4 个只读工具，按固定修订核对实验笔记、输入参数、编译与运行日志、模型逐行 Diff 以及原生 `.inf/.out` 波形数据。

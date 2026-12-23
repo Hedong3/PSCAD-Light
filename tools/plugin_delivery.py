@@ -19,8 +19,10 @@ import tomllib
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PACKAGE = ROOT / "src" / "pscad_light"
 SOURCE_SKILL = SOURCE_PACKAGE / "skills" / "pscad-sdk-edit" / "SKILL.md"
+SOURCE_REFS = SOURCE_SKILL.parent / "references"
 PLUGIN = ROOT / "packaging" / "plugin"
 PLUGIN_SKILL = PLUGIN / "skills" / "pscad-sdk-edit" / "SKILL.md"
+PLUGIN_REFS = PLUGIN_SKILL.parent / "references"
 PLUGIN_RUNTIME = PLUGIN / "runtime" / "pscad_light"
 PLUGIN_MANIFEST = PLUGIN / "plugin.json"
 PLUGIN_MCP = PLUGIN / "mcp.json"
@@ -38,21 +40,24 @@ def load_json(path: Path) -> dict[str, object]:
 def expected_files() -> list[tuple[Path, Path]]:
     return [
         (SOURCE_SKILL, PLUGIN_SKILL),
+        *[(source, PLUGIN_REFS / source.name) for source in sorted(SOURCE_REFS.glob("*.md"))],
         *[(source, PLUGIN_RUNTIME / source.name) for source in sorted(SOURCE_PACKAGE.glob("*.py"))],
     ]
 
 
 def sync() -> None:
-    PLUGIN_SKILL.parent.mkdir(parents=True, exist_ok=True)
+    PLUGIN_REFS.mkdir(parents=True, exist_ok=True)
     PLUGIN_RUNTIME.mkdir(parents=True, exist_ok=True)
-    for source, target in expected_files():
+    files = expected_files()
+    for source, target in files:
         shutil.copyfile(source, target)
-    expected_names = {target.name for _, target in expected_files()}
-    for target in PLUGIN_RUNTIME.iterdir():
-        if target.is_file() and target.name not in expected_names:
-            target.unlink()
-        elif target.is_dir():
-            shutil.rmtree(target)
+    for directory in (PLUGIN_REFS, PLUGIN_RUNTIME):
+        expected_names = {target.name for _, target in files if target.parent == directory}
+        for target in directory.iterdir():
+            if target.is_file() and target.name not in expected_names:
+                target.unlink()
+            elif target.is_dir():
+                shutil.rmtree(target)
 
 
 def _check_mcp(manifest: dict[str, object]) -> list[str]:

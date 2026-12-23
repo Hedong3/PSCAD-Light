@@ -54,28 +54,53 @@ pwsh -NoProfile -File ./tools/pscad-light-plugin.ps1 -Action status -CodexHome $
 每个请求只对应一次求解。派发前先调用 `lookup(base, request)`；已受理或状态未知时保留原目录继续核查，绝不补发。
 
 ```python
+from pathlib import Path
 from pscad_light.record import BuildLog, Capture, lookup
 
+base = Path(".pscad-light/experiments")
+request = "case-001"
+project_name = "Demo"
+origin = "single-case-script"
+run_dir = Path(".pscad-light/runs/case-001")
+inputs = {"case.pscx": run_dir / "Demo.pscx"}
+dependencies = {}
+
+if lookup(base, request)["status"] != "absent":
+    raise RuntimeError(f"request already recorded: {request}")
+
 task = Capture(base, request, project_name, origin)
-task.snapshot("before", edit_inputs, before)
+before = {"Main/1": {"G": "0.5"}}
+task.snapshot("before", inputs, before)
+
 # 按授权通过官方 SDK 编辑，在同一实例读回实际参数和邻件
-task.snapshot("memory", edit_inputs, actual)
+actual = {"Main/1": {"G": "1.0"}}
+task.snapshot("memory", inputs, actual)
+
 # 确认完整待存范围并调用 SDK 保存后
-task.snapshot("saved", edit_inputs, saved)
+saved = actual
+task.snapshot("saved", inputs, saved)
+
 # 退出后用新实例重开（X4 可传入 wire = BuildLog() 作为 rxtx_logger）
+reopened = saved
+wire = BuildLog()
 task.snapshot("reopened", inputs, reopened)
-task.job["sessions"] = session_facts
-task.prepare(inputs, case.parameters(), reopened, model_dir, dependencies)
+task.job["sessions"] = []
+settings = {"sample_step": "250", "time_duration": "0.00025", "output_filename": "Data.out"}
+task.prepare(inputs, settings, reopened, run_dir, dependencies)
+
 wire.task = task
 try:
-    result = case.run()
+    result = None  # 替换为官方 SDK 调用，例如 case.run()
+    logs = ""      # 替换为日志文本，例如 "\n".join(map(str, case.messages()))
 except BaseException as error:
     task.finish(error=type(error).__name__)
     raise
 finally:
     wire.task = None
-task.finish(response=result, logs="\n".join(map(str, case.messages())))
+task.finish(response=result, logs=logs)
 ```
+
+> 注：内置 `.inf/.out` 波形解析当前面向 X4 10 通道分片格式（`*_01.out`、`*_02.out` 等）。
 
 实验记录终结后，通过 `pscad_light.store.publish(task.root, fields, previous=None)` 或 CLI 持久化笔记（`fields` 为含 `question`/`change`/`observations`/`interpretation`/`unknowns` 的 UTF-8 JSON）：
 

@@ -26,6 +26,12 @@ def test_generated_plugin_mirrors_and_manifest_are_consistent():
     assert (PLUGIN / "skills/pscad-sdk-edit/SKILL.md").read_bytes() == (
         ROOT / "src/pscad_light/skills/pscad-sdk-edit/SKILL.md"
     ).read_bytes()
+    src_refs = sorted((ROOT / "src/pscad_light/skills/pscad-sdk-edit/references").glob("*.md"))
+    assert len(src_refs) == 4
+    for source in src_refs:
+        target = PLUGIN / "skills/pscad-sdk-edit/references" / source.name
+        assert target.is_file()
+        assert target.read_bytes() == source.read_bytes()
     with (ROOT / "pyproject.toml").open("rb") as stream:
         version = tomllib.load(stream)["project"]["version"]
     manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))

@@ -5,11 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pscad-light"
 version = "0.1.0"
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = ["mcp>=2.3,<3"]
-
-[project.optional-dependencies]
-mcp = []
 
 [project.scripts]
 pscad-light = "pscad_light.__main__:main"

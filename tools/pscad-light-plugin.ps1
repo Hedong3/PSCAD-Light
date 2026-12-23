@@ -39,7 +39,7 @@ function Invoke-CodexDeliveryCheck {
     }
     & $python -B -c "import mcp" 2>$null
     if ($LASTEXITCODE -ne 0) {
-        throw "python.exe cannot import mcp; install the local PSCAD Light [mcp] dependency before registering the plugin"
+        throw "python.exe cannot import mcp; install pscad-light (or 'mcp>=2.3,<3') before registering the plugin"
     }
 }
 
