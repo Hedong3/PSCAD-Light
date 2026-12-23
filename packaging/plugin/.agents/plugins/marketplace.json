@@ -1,0 +1,17 @@
+{
+  "name": "pscad-light",
+  "plugins": [
+    {
+      "name": "pscad-light",
+      "source": {
+        "source": "local",
+        "path": "./"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

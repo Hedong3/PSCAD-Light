@@ -1,0 +1,13 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "review": {
+      "type": "stdio",
+      "command": "./bin/serve.cmd",
+      "args": [],
+      "env": {
+        "PYTHONPATH": "${PLUGIN_ROOT}/runtime"
+      }
+    }
+  }
+}

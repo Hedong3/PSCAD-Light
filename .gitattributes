@@ -1,0 +1,2 @@
+# Keep packaged Python and Skill files byte-stable on Windows.
+/src/pscad_light/** text eol=lf

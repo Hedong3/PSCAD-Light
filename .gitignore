@@ -1,0 +1,20 @@
+/.venv/
+/.pscad-aliases/
+/build/
+# Reproducible build output and local evidence.
+/dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.obsidian/
+
+# Local test output and development evidence
+*.log
+/.coverage
+/coverage.xml
+/test-results/
+/playwright-report/
+/docs/implementation-reports/
+/docs/*_report.md
