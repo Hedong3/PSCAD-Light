@@ -4,12 +4,12 @@ import math
 from pathlib import PurePosixPath
 import re
 
-from .store import blob
+from .store import blob, decode_text
 
 
 def index(data):
     channels = []
-    for line in data.decode("utf-8-sig").splitlines():
+    for line in decode_text(data).splitlines():
         if not line.strip():
             continue
         match = re.fullmatch(r'\s*PGB\s*\(\s*(\d+)\s*\)\s+(.+)', line, re.I)
@@ -80,7 +80,12 @@ def read(root, job):
         if PurePosixPath(key).stem.casefold() != stem.casefold():
             raise ValueError("index name")
         channels = index(blob(root, outputs[key]))
-    except (OSError, KeyError, ValueError):
+    except ValueError as exc:
+        if str(exc).startswith("unsupported text encoding"):
+            raise
+        issues.append("missing, ambiguous, invalid or changed index")
+        return summary, table
+    except (OSError, KeyError):
         issues.append("missing, ambiguous, invalid or changed index")
         return summary, table
     summary.update(index=key, index_sha256=outputs[key], channels=channels)

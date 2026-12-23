@@ -51,11 +51,25 @@ def put(root, data):
     return key
 
 
+def decode_text(data):
+    for enc in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(enc)
+        except UnicodeDecodeError:
+            pass
+    raise ValueError("unsupported text encoding (expected utf-8 or gb18030)")
+
+
 def publish(root, fields, previous=None):
     """Local writer only. Pin the final job, not the author's claims."""
     root = Path(root)
     lock = root / "writing"
-    lock.touch(exist_ok=False)
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError as exc:
+        raise FileExistsError(
+            f"publish lock exists: {lock}; if no concurrent publish is running, delete this writing file to recover"
+        ) from exc
     try:
         note = root / "note.json"
         current = digest(checked(note)) if note.exists() else None

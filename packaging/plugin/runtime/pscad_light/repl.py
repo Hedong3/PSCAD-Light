@@ -26,6 +26,11 @@ try:
     if mode in ("wait", "shutdown"):
         c.wait_for_ready(timeout=timeout) if mode == "wait" else c.shutdown(restart=False)
         print(json.dumps({"ok": True}))
+    elif mode == "interrupt":
+        msg = c.session.msg("interrupt_request", {})
+        c.control_channel.send(msg)
+        c._recv_reply(msg["header"]["msg_id"], timeout=timeout, channel="control")
+        print(json.dumps({"ok": True}))
     elif mode == "exec":
         msg_id, out, err_s, res, err = c.execute(sys.stdin.read()), [], [], None, None
         deadline, status = time.monotonic() + timeout, None
@@ -108,7 +113,7 @@ def _is_pid_alive(pid: int | None) -> bool:
 
 def _terminate_pid(pid: int) -> None:
     if os.name == "nt":
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=_NO_WINDOW)
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, creationflags=_NO_WINDOW)
     else:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -233,20 +238,31 @@ def exec_repl(project: Path | str, code: str | None = None, file: Path | str | N
     state = _read_json(sp)
     if not state or not _is_pid_alive(state.get("pid")) or _read_json(kp) is None:
         return _err("error", "NotRunning", "No running REPL kernel", 0)
+    if state.get("busy"):
+        return {"ok": False, "status": "busy", "error": "kernel_busy"}
     src = Path(file).read_text(encoding="utf-8") if file is not None else (code or "")
     state["busy"] = True
     _write_json(sp, state)
-    t0 = time.monotonic()
+    t0, timed_out = time.monotonic(), False
     try:
         res = _client_call(state["python"], "exec", kp, timeout, src)
     except subprocess.TimeoutExpired:
-        res = _err("timeout", "TimeoutError", f"exceeded {timeout}s")
+        timed_out = True
+        try:
+            interrupted = bool(_client_call(state["python"], "interrupt", kp, 3.0).get("ok"))
+        except Exception:
+            interrupted = False
+        res = ({**_err("timeout", "TimeoutError", f"exceeded {timeout}s"), "interrupted": True} if interrupted
+               else {"ok": False, "status": "timeout", "interrupted": False, "error": "exec_timeout_still_busy"})
     except Exception as exc:
         res = _err("error", type(exc).__name__, str(exc))
     finally:
         cur = _read_json(sp)
         if cur is not None:
-            cur["busy"], cur["last_active_at"] = False, time.time()
+            if timed_out and not res.get("interrupted"):
+                cur["busy"], cur["unhealthy"] = True, True
+            else:
+                cur["busy"], cur["last_active_at"] = False, time.time()
             _write_json(sp, cur)
     return {**res, "elapsed_ms": int((time.monotonic() - t0) * 1000)}
 

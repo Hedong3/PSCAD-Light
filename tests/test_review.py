@@ -421,3 +421,24 @@ def test_mcp_waveform_tool_exposes_summary_and_step(tmp_path, monkeypatch):
     assert "summary" in params and "step" in params
     out = registered["waveform"](job_id=t.job["job_id"], pgb=[1], summary=True, step=1)
     assert out["stats"]["channels"]["1"]["mean"] == 1.5
+
+
+def test_evidence_and_inf_fallback_to_gb18030_and_report_decode_error_distinctly(tmp_path):
+    from pscad_light import native
+    t, pin = sample(tmp_path)
+    r = Review(t.root, pin)
+    job = t.job["job_id"]
+    gb_text = "电压信号 = 220V\n"
+    r.job["compiled"]["Demo.if12/main.f"] = put(t.root, gb_text.encode("gb18030"))
+    assert r.evidence(job, "compiled", "Demo.if12/main.f")["lines"] == ["电压信号 = 220V"]
+    gb_inf = 'PGB(1) Output Desc="电压"\n'.encode("gb18030")
+    assert native.index(gb_inf)[0]["name"] == "电压"
+    bad = b"\x80\xff\xfe"
+    r.job["compiled"]["Demo.if12/main.f"] = put(t.root, bad)
+    with pytest.raises(ValueError, match="unsupported text encoding"):
+        r.evidence(job, "compiled", "Demo.if12/main.f")
+    with pytest.raises(ValueError, match="unsupported text encoding"):
+        native.index(bad)
+    r.job["outputs"]["Demo.if12/Data.inf"] = put(t.root, bad)
+    with pytest.raises(ValueError, match="unsupported text encoding"):
+        r.experiment(job)

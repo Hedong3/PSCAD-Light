@@ -170,3 +170,57 @@ def test_repl_status_with_python_reports_env_packages(tmp_path, monkeypatch):
 
     bad = repl.status_repl(project, python=str(tmp_path / "missing-python.exe"))
     assert bad["env"]["repl_ready"] is False and "error" in bad["env"]
+
+
+def _seed_running(project, monkeypatch, *, busy=False, pid=4242):
+    rdir = _repl_dir(project)
+    rdir.mkdir(parents=True, exist_ok=True)
+    sp, kp = rdir / "state.json", rdir / "kernel.json"
+    sp.write_text(json.dumps({"pid": pid, "python": sys.executable, "kernel_file": str(kp), "busy": busy}), encoding="utf-8")
+    kp.write_text('{"ip":"127.0.0.1"}', encoding="utf-8")
+    monkeypatch.setattr(repl, "_is_pid_alive", lambda p: p == pid)
+    return sp, kp
+
+
+def test_repl_exec_rejects_when_busy(tmp_path, monkeypatch):
+    project = _make_project(tmp_path)
+    sp, _ = _seed_running(project, monkeypatch, busy=True)
+    res = repl.exec_repl(project, code="1+1", timeout=5)
+    assert res == {"ok": False, "status": "busy", "error": "kernel_busy"}
+    assert json.loads(sp.read_text(encoding="utf-8"))["busy"] is True
+
+
+def test_repl_exec_timeout_interrupts_or_marks_unhealthy(tmp_path, monkeypatch):
+    project = _make_project(tmp_path)
+    sp, _ = _seed_running(project, monkeypatch, busy=False)
+
+    def fake_ok(py, mode, kfile, timeout, code=""):
+        if mode == "exec":
+            raise subprocess.TimeoutExpired(cmd="py", timeout=timeout)
+        assert mode == "interrupt"
+        return {"ok": True}
+
+    monkeypatch.setattr(repl, "_client_call", fake_ok)
+    r1 = repl.exec_repl(project, code="sleep()", timeout=1)
+    assert r1["ok"] is False and r1["status"] == "timeout" and r1["interrupted"] is True
+    assert json.loads(sp.read_text(encoding="utf-8"))["busy"] is False
+
+    def fake_fail(py, mode, kfile, timeout, code=""):
+        if mode == "exec":
+            raise subprocess.TimeoutExpired(cmd="py", timeout=timeout)
+        raise RuntimeError("no control reply")
+
+    monkeypatch.setattr(repl, "_client_call", fake_fail)
+    r2 = repl.exec_repl(project, code="hang()", timeout=1)
+    assert r2["ok"] is False and r2["status"] == "timeout" and r2["interrupted"] is False
+    assert r2["error"] == "exec_timeout_still_busy"
+    state = json.loads(sp.read_text(encoding="utf-8"))
+    assert state["busy"] is True and state["unhealthy"] is True
+
+
+def test_repl_stop_windows_taskkill_does_not_use_tree_flag(monkeypatch):
+    cmds = []
+    monkeypatch.setattr(repl.os, "name", "nt")
+    monkeypatch.setattr(repl.subprocess, "run", lambda cmd, **kw: cmds.append(cmd))
+    repl._terminate_pid(1234)
+    assert cmds == [["taskkill", "/PID", "1234", "/F"]]

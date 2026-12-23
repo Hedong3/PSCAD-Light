@@ -6,7 +6,7 @@ from pathlib import Path
 from . import native
 from .record import terminal
 from .paths import sidecar_layout
-from .store import blob, checked, digest, encode
+from .store import blob, checked, decode_text, digest, encode
 
 
 class Review:
@@ -120,14 +120,18 @@ class Review:
                 key = j["logs"]
             else:
                 raise ValueError("unknown section")
-            lines = blob(self.root, key).decode("utf-8-sig").splitlines()
+            lines = decode_text(blob(self.root, key)).splitlines()
             ids = [key]
             if compare_to and section == "model":
                 other = self._snapshot(compare_to)["files"][name]
                 ids.append(other)
-                lines = list(difflib.unified_diff(lines, blob(self.root, other).decode(
-                    "utf-8-sig").splitlines(), stage, compare_to, lineterm=""))
-        except (KeyError, OSError, ValueError):
+                lines = list(difflib.unified_diff(lines, decode_text(blob(self.root, other)).splitlines(),
+                                                  stage, compare_to, lineterm=""))
+        except ValueError as exc:
+            if str(exc).startswith("unsupported text encoding"):
+                raise
+            raise ValueError("missing, changed or unauthorized evidence") from None
+        except (KeyError, OSError):
             raise ValueError("missing, changed or unauthorized evidence") from None
         return dict(sha256=ids, total_lines=len(lines), first_line=offset + 1,
                     lines=lines[offset:offset + limit])
@@ -169,6 +173,7 @@ class ProjectReview:
         self.project = listing["project"]
         self.sidecar = listing["sidecar"]
         self.issues = list(listing.get("issues", []))
+        self.warnings = []
         self._reviews = {}
         self._cases = []
         for item in listing["cases"]:
@@ -188,7 +193,10 @@ class ProjectReview:
             if not isinstance(job_id, str) or not job_id:
                 continue
             if job_id in self._reviews:
-                raise ValueError("duplicate job_id in project")
+                msg = f"{case_id}: duplicate job_id {job_id} skipped"
+                self.warnings.append(msg)
+                self.issues.append(msg)
+                continue
             self._reviews[job_id] = reader
             self._cases.append((case_id, reader))
 
@@ -204,8 +212,11 @@ class ProjectReview:
                 "ref": note["ref"],
                 "fields": note["fields"],
             })
-        return {"project": self.project, "sidecar": self.sidecar,
-                "cases": cases, "issues": sorted(set(self.issues))}
+        out = {"project": self.project, "sidecar": self.sidecar,
+               "cases": cases, "issues": sorted(set(self.issues))}
+        if self.warnings:
+            out["warnings"] = list(self.warnings)
+        return out
 
     def _reader(self, job_id):
         try:

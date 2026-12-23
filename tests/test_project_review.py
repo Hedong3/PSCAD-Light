@@ -46,3 +46,20 @@ def test_project_review_does_not_cross_project(tmp_path):
 
     assert ProjectReview(project_b).notebook()["cases"] == []
     assert ProjectReview(project_a).notebook()["cases"]
+
+
+def test_project_review_isolates_duplicate_job_id_with_warning(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "Demo.pscx").write_text("synthetic project")
+    layout = sidecar_layout(project, create=True)
+    src = tmp_path / "src"
+    src.mkdir()
+    source, _ = sample(src, name="dup")
+    shutil.copytree(source.root, layout["root"] / "experiments" / "experiment-1")
+    shutil.copytree(source.root, layout["root"] / "experiments" / "experiment-2")
+    reader = ProjectReview(project)
+    nb = reader.notebook()
+    assert len(nb["cases"]) == 1
+    assert reader.warnings and "duplicate job_id" in nb["warnings"][0]
+    assert "duplicate job_id" in " ".join(nb["issues"])
