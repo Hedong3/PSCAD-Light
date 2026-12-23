@@ -29,16 +29,16 @@
 ## 避免反复重启与复用原则
 
 - 优先附着或复用已有 PSCAD 实例，禁止脚本默认无条件 `launch()` 并在结束时调用 `quit()`；脚本结束只卸载（unload）副本工程并释放自身连接，**不关闭 PSCAD 本体窗口**，不强杀用户手动打开的 PSCAD。
-- 跨进程附着受限（如 X4 部分场景）或高频试探、连跑脚本时，用 `pscad-light repl` 保持唯一 `pscad` 对象；脚本可用 `pscad = globals().get("pscad") or <连接/启动>` 同时兼容独立运行与 Kernel 内复用。
-- 在 `repl` 中执行现成脚本时，只将 `pscad` 连接注入干净局部字典（如 `exec(code, {"__name__": "__main__", "pscad": pscad})`），避免前序探索的全局变量污染后续实验；跑完同样卸载副本工程。
+- **连续实验期默认保留活跃 `repl` Kernel**：探索结束后，若后续还需继续调参或跑正式仿真脚本，**不要每轮急着 `repl stop`**，继续复用同一 Kernel 中活着的 `pscad` 句柄以尽量避免 PSCAD 重启（尤其避免 X4 跨进程附着受限或频繁 COM 拆建）。
+- **正式脚本借用 Kernel 的安全规范**：正式脚本本身仍保持可独立运行，并照常走 `freeze`、独占副本、空输出目录与 `Capture` 归档；脚本内按 `pscad = globals().get("pscad")` 复用前确认连接仍存活（失效才重连），跑完只卸载副本工程绝不 `quit()`。在 `repl` 中执行正式/现成脚本时，**仅将 `pscad` 注入全新干净局部字典**（`exec(open(path, encoding="utf-8").read(), {"__name__": "__main__", "pscad": pscad})`）以隔离前序探索变量，绝不污染正式实验。
 
 ## 交互探索模式（`pscad-light repl`）
 
 需要连续试探模型结构或 SDK 属性时，可按需启动短生命周期内核 `pscad-light repl start --project <case> [--python <exe>]`，用 `exec` 复用同一份副本连接，通过 `status` / `stop` 查看与回收。
 
 - 运行态仅写入 `<project.parent>/.pscad-light/runs/_repl/`，不写入 `experiments/` 或 `manifests/`，不改动只读原工程。
-- 内核默认空闲 30 分钟自动退出（`--idle-minutes 0` 可禁用），且 `stop` 或超时清理仅终止记录的 Kernel PID，绝不强杀用户 PSCAD 窗口。
-- 探索阶段确认参数与流程后，应立即切回独立脚本并用 `pscad-light freeze` 归档，再走正式记录与复查流程。
+- **仅在 3 种时机主动 `repl stop`**：① 用户明确收工/释放环境；② 切回独立 Python 进程直连 PSCAD（防双连接争抢）或切换 `--python` 环境；③ Kernel 异常卡死需重置。其余间隙交由空闲看门狗（默认 30 分钟，`--idle-minutes 0` 可禁用，`busy` 期间不误杀）自动兜底退出，且 `stop` 或超时清理仅终止记录的 Kernel PID，绝不强杀用户 PSCAD 窗口。
+- 探索阶段确认参数与流程后，将流程整理为可独立运行的正式脚本并用 `pscad-light freeze` 归档，再走正式记录与复查流程；连续实验期内仍可在当前 `repl` Kernel 中以干净字典借用 `pscad` 执行该脚本，无需为了归档而提前 `stop`。
 - 开工先跑 `pscad-light repl status --project <case> --python <exe>` 做环境体检（核对 Python 版本、`ipykernel`/`jupyter_client`/`mhi.pscad`/`mhrc.automation` 可用性与侧目录是否存在）。
 - 不确定的 SDK 方法名、参数名或元件属性禁止凭记忆瞎猜，先在 `repl` 中执行 `dir(obj)` / `inspect.signature(...)` / `c.parameters()` 实测确认后再写长脚本。
 - 若体检显示解释器不可用或缺少必需包，先修复环境再启动内核，避免盲目重试。

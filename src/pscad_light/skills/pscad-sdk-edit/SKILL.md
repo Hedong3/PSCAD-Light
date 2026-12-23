@@ -20,7 +20,7 @@ description: PSCAD X4 官方 Automation SDK 副本编辑与自验，以及只读
 
 - 连接本机或用户指定远程设备、核对许可/桌面/版本/路径/进程、处理断连和收尾时，先读 [connection.md](references/connection.md)。
 - 进行 SDK 编辑、保存、重开、编译、求解或实例核验时，读 [editing-and-run.md](references/editing-and-run.md)，并在涉及 Capture、原生输出或波形时再读 [evidence-and-waveforms.md](references/evidence-and-waveforms.md)。
-- 进行交互式模型探索或连续试探参数时，使用按需短生命周期的 `pscad-light repl start/exec/status/stop`（开工先用 `repl status --python` 体检，运行状态仅限 `.pscad-light/runs/_repl/`）；探索定型后立即切回独立脚本并用 `freeze` 归档。
+- 进行交互式模型探索或连续试探参数时，使用按需短生命周期的 `pscad-light repl start/exec/status/stop`（开工先用 `repl status --python` 体检，运行状态仅限 `.pscad-light/runs/_repl/`）；连续实验期保留活跃 Kernel 复用 `pscad`，探索定型后整理为独立脚本并用 `freeze` 归档，借用 Kernel 时仅注入干净局部字典，详见 [connection.md](references/connection.md)。
 - 查找或复用案例脚本、冻结/验证入口、确认 `.pscad-light/` 侧目录或发现已有案例时，读 [research-scripts.md](references/research-scripts.md)。
 - 记录 Capture 阶段、编译输入、事件、native 查询、PGB/波形归属或判断失败边界时，读 [evidence-and-waveforms.md](references/evidence-and-waveforms.md)。
 - 只读历史笔记、波形或 Capture 时无需连接 PSCAD、加载 SDK 或许可，但仍须遵守归档和证据归属边界。
