@@ -21,9 +21,9 @@
 ### 一条命令同时安装 MCP 与 Skill（推荐）
 
 ```powershell
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent claude
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent codex
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent gemini
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent claude
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent codex
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent gemini
 ```
 
 支持 `--project <dir>` 安装到项目级目录、`--force` 覆盖已有 `pscad-sdk-edit`、`--dry-run` 仅预览计划命令。若本机未找到对应 CLI，仍会完成 Skill 投放并输出手动注册命令。
@@ -32,14 +32,14 @@ uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --ag
 
 | Agent | 挂载命令 |
 | --- | --- |
-| Claude Code | `claude mcp add pscad-light -- uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light serve-project` |
-| Codex | `codex mcp add pscad-light -- uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light serve-project` |
-| Gemini CLI | `gemini mcp add pscad-light uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light serve-project` |
+| Claude Code | `claude mcp add pscad-light -- uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light serve-project` |
+| Codex | `codex mcp add pscad-light -- uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light serve-project` |
+| Gemini CLI | `gemini mcp add pscad-light uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light serve-project` |
 
 ### 全局安装与 Skill 投放
 
 ```powershell
-uv tool install "git+https://github.com/Hedong3/PSCAD-MCP.git"
+uv tool install "git+https://github.com/Hedong3/PSCAD-Light.git"
 pscad-light install-skill --target "<目标技能目录>"
 ```
 
@@ -50,9 +50,9 @@ pscad-light install-skill --target "<目标技能目录>"
 ### 一条命令同时卸载 MCP 与 Skill（推荐）
 
 ```powershell
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent claude --remove
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent codex --remove
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent gemini --remove
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent claude --remove
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent codex --remove
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent gemini --remove
 ```
 
 `--remove` 仅删除目标技能根目录下的 `pscad-sdk-edit` 子目录，不影响其他技能。

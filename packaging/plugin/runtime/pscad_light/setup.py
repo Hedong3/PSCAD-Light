@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-DEFAULT_SOURCE = "git+https://github.com/Hedong3/PSCAD-MCP.git"
+DEFAULT_SOURCE = "git+https://github.com/Hedong3/PSCAD-Light.git"
 SKILL_NAME = "pscad-sdk-edit"
 SERVER_NAME = "pscad-light"
 AGENTS = ("claude", "codex", "gemini")

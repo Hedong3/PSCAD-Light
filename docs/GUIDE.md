@@ -16,13 +16,13 @@ PSCAD Light 是面向 PSCAD 仿真实验的轻量级只读复查 MCP 与科研�
 推荐使用 `setup` 一条命令同时完成 MCP 注册/卸载与 Skill 投放（可选 `--project <dir>`、`--force`、`--remove`、`--dry-run`）：
 
 ```powershell
-uvx --from "git+https://github.com/Hedong3/PSCAD-MCP.git" pscad-light setup --agent claude|codex|gemini [--remove]
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent claude|codex|gemini [--remove]
 ```
 
 分步手动挂载与卸载命令见 [README.md](../README.md#安装方法)。
 
 ```powershell
-uv tool install "git+https://github.com/Hedong3/PSCAD-MCP.git"
+uv tool install "git+https://github.com/Hedong3/PSCAD-Light.git"
 pscad-light install-skill --target <目录>
 ```
 
