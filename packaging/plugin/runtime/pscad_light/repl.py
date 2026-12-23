@@ -27,9 +27,14 @@ try:
         c.wait_for_ready(timeout=timeout) if mode == "wait" else c.shutdown(restart=False)
         print(json.dumps({"ok": True}))
     elif mode == "interrupt":
-        msg = c.session.msg("interrupt_request", {})
+        msg, deadline = c.session.msg("interrupt_request", {}), time.monotonic() + timeout
         c.control_channel.send(msg)
-        c._recv_reply(msg["header"]["msg_id"], timeout=timeout, channel="control")
+        while True:
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                raise TimeoutError("interrupt reply timeout")
+            if c.get_control_msg(timeout=rem).get("parent_header", {}).get("msg_id") == msg["header"]["msg_id"]:
+                break
         print(json.dumps({"ok": True}))
     elif mode == "exec":
         msg_id, out, err_s, res, err = c.execute(sys.stdin.read()), [], [], None, None
