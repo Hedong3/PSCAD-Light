@@ -11,7 +11,7 @@ PSCAD Light 是面向 PSCAD 仿真实验的轻量级只读复查 MCP 与科研�
 
 ## 安装与卸载
 
-`pscad-light 0.1.0` 已将 `mcp` 设为默认依赖，并随包携带 `pscad-sdk-edit` Skill（`SKILL.md` 及 4 份 `references/*.md`）。若遇本机代理超时，可先清空 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 等代理环境变量。
+`pscad-light 0.1.1` 已将 `mcp` 设为默认依赖，并随包携带 `pscad-sdk-edit` Skill（`SKILL.md` 及 4 份 `references/*.md`）。若遇本机代理超时，可先清空 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 等代理环境变量。
 
 推荐使用 `setup` 一条命令同时完成 MCP 注册/卸载与 Skill 投放（可选 `--project <dir>`、`--force`、`--remove`、`--dry-run`）：
 

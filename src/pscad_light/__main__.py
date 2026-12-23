@@ -258,7 +258,10 @@ def main():
             sub.add_argument("arguments", nargs="?", default="{}")
     args = parser.parse_args()
     if args.action == "publish":
-        print(publish(args.directory, json.load(sys.stdin), args.previous))
+        try:
+            print(publish(args.directory, json.load(sys.stdin), args.previous))
+        except (FileExistsError, RuntimeError, ValueError) as exc:
+            parser.error(str(exc))
         return
     if args.action == "list":
         print(json.dumps(_list(parser, args), allow_nan=False, sort_keys=True))

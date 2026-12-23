@@ -19,18 +19,20 @@
 
 ## 零 PSCAD 快速体验
 
-克隆仓库并安装依赖后，无需 PSCAD 或许可即可在 3 步内体验完整闭环：
+需要 `Python >=3.11`。克隆仓库并安装依赖后，无需 PSCAD 或许可即可在 3 步内体验完整闭环：
 
 ```powershell
-# 1. 运行合成归档示例（临时目录自动清理，输出 notebook / experiment / waveform 摘要 JSON）
-python -B examples/quickstart.py
+# 1. 生成并持久化合成归档示例（输出 archive、pin、read_command、serve_command 及摘要 JSON）
+python -B examples/quickstart.py --out ./pscad-light-demo
 
-# 2. 用 CLI 只读读取已有归档与固定修订
-pscad-light read <archive> <pin> notebook
+# 2. 使用第 1 步输出的 archive 与 pin 只读读取笔记
+python -B -m pscad_light read <archive> <pin> notebook
 
-# 3. 启动固定修订只读 MCP 服务（供支持 stdio MCP 的客户端接入）
-pscad-light serve <archive> <pin>
+# 3. 使用第 1 步输出的 archive 与 pin 启动固定修订只读 MCP 服务（供支持 stdio MCP 的客户端接入）
+python -B -m pscad_light serve <archive> <pin>
 ```
+
+体验完毕删除 `./pscad-light-demo` 即可；不传 `--out` 时仍使用临时目录并自动清理。
 
 ## 核心功能
 
@@ -42,7 +44,7 @@ pscad-light serve <archive> <pin>
 
 ## 安装方法
 
-安装前需本机具备 `uv` 与 `git`。
+安装前需本机具备 `Python >=3.11`、`uv` 与 `git`。
 
 ### 一条命令同时安装 MCP 与 Skill（推荐）
 

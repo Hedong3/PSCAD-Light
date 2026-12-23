@@ -218,6 +218,41 @@ def test_repl_exec_timeout_interrupts_or_marks_unhealthy(tmp_path, monkeypatch):
     assert state["busy"] is True and state["unhealthy"] is True
 
 
+def test_repl_exec_json_timeout_interrupts_or_marks_unhealthy(tmp_path, monkeypatch):
+    project = _make_project(tmp_path)
+    sp, _ = _seed_running(project, monkeypatch, busy=False)
+
+    def _completed(payload):
+        return subprocess.CompletedProcess(args=[], returncode=0, stdout=json.dumps(payload), stderr="")
+
+    def run_ok(cmd, **kw):
+        mode = cmd[3]
+        if mode == "exec":
+            return _completed({"ok": False, "status": "timeout", "stdout": "partial\n", "stderr": "warn\n", "result": None, "error": {"ename": "TimeoutError", "evalue": "exceeded 1.0s", "traceback": []}})
+        assert mode == "interrupt"
+        return _completed({"ok": True})
+
+    monkeypatch.setattr(subprocess, "run", run_ok)
+    r1 = repl.exec_repl(project, code="sleep()", timeout=1)
+    assert r1["ok"] is False and r1["status"] == "timeout" and r1["interrupted"] is True
+    assert r1["stdout"] == "partial\n" and r1["stderr"] == "warn\n" and isinstance(r1["elapsed_ms"], int)
+    assert json.loads(sp.read_text(encoding="utf-8"))["busy"] is False
+
+    def run_fail(cmd, **kw):
+        mode = cmd[3]
+        if mode == "exec":
+            return _completed({"ok": False, "status": "timeout", "stdout": "", "stderr": "", "result": None, "error": {"ename": "TimeoutError", "evalue": "exceeded 1.0s", "traceback": []}})
+        assert mode == "interrupt"
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=3.0)
+
+    monkeypatch.setattr(subprocess, "run", run_fail)
+    r2 = repl.exec_repl(project, code="hang()", timeout=1)
+    assert r2["ok"] is False and r2["status"] == "timeout" and r2["interrupted"] is False
+    assert r2["error"] == "exec_timeout_still_busy" and isinstance(r2["elapsed_ms"], int)
+    state = json.loads(sp.read_text(encoding="utf-8"))
+    assert state["busy"] is True and state["unhealthy"] is True
+
+
 def test_repl_stop_windows_taskkill_does_not_use_tree_flag(monkeypatch):
     cmds = []
     monkeypatch.setattr(repl.os, "name", "nt")

@@ -98,3 +98,18 @@ def test_install_skill_requires_force_when_target_exists(tmp_path, monkeypatch, 
     assert payload["skill"] == "pscad-sdk-edit"
     assert (dest / "SKILL.md").is_file()
     assert (dest / "references" / "connection.md").is_file()
+
+
+def test_publish_cli_lock_error_exits_cleanly(tmp_path, monkeypatch, capsys):
+    import io
+
+    task, _ = sample(tmp_path)
+    (task.root / "writing").touch()
+    monkeypatch.setattr(sys, "argv", ["pscad-light", "publish", str(task.root)])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("{}"))
+
+    with pytest.raises(SystemExit) as error:
+        cli.main()
+    assert error.value.code == 2
+    out, err = capsys.readouterr()
+    assert not out and "publish lock exists" in err and "Traceback" not in err

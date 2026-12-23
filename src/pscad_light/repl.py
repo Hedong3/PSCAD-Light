@@ -250,17 +250,21 @@ def exec_repl(project: Path | str, code: str | None = None, file: Path | str | N
     _write_json(sp, state)
     t0, timed_out = time.monotonic(), False
     try:
-        res = _client_call(state["python"], "exec", kp, timeout, src)
-    except subprocess.TimeoutExpired:
-        timed_out = True
         try:
-            interrupted = bool(_client_call(state["python"], "interrupt", kp, 3.0).get("ok"))
-        except Exception:
-            interrupted = False
-        res = ({**_err("timeout", "TimeoutError", f"exceeded {timeout}s"), "interrupted": True} if interrupted
-               else {"ok": False, "status": "timeout", "interrupted": False, "error": "exec_timeout_still_busy"})
-    except Exception as exc:
-        res = _err("error", type(exc).__name__, str(exc))
+            res = _client_call(state["python"], "exec", kp, timeout, src)
+            timed_out = res.get("status") == "timeout"
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            res = _err("timeout", "TimeoutError", f"exceeded {timeout}s")
+        except Exception as exc:
+            res = _err("error", type(exc).__name__, str(exc))
+        if timed_out:
+            try:
+                interrupted = bool(_client_call(state["python"], "interrupt", kp, 3.0).get("ok"))
+            except Exception:
+                interrupted = False
+            res = ({**res, "ok": False, "status": "timeout", "interrupted": True} if interrupted
+                   else {"ok": False, "status": "timeout", "interrupted": False, "error": "exec_timeout_still_busy"})
     finally:
         cur = _read_json(sp)
         if cur is not None:
