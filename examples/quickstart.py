@@ -15,7 +15,7 @@ from pscad_light.review import Review
 from pscad_light.store import publish
 
 
-def _run_demo(base_dir: Path) -> dict:
+def _run_demo(base_dir: Path, persist: bool = True) -> dict:
     task = Capture(base_dir, "demo", "Demo", "synthetic quickstart, no PSCAD")
     model = task.root / "model"
     model.mkdir()
@@ -57,15 +57,24 @@ def _run_demo(base_dir: Path) -> dict:
     job_id = note["ref"]["job_id"]
     exp = review.experiment(job_id)
     wave = review.waveform(job_id, [1, 11], summary=True)
-    archive = str(task.root)
-    return {
-        "archive": archive,
-        "pin": pin,
-        "read_command": f'python -B -m pscad_light read "{archive}" {pin} notebook',
-        "serve_command": f'python -B -m pscad_light serve "{archive}" {pin}',
+    summary = {
         "notebook": {"revision": note["revision"], "ref": note["ref"], "fields": note["fields"]},
         "experiment": {k: exp[k] for k in ("input_status", "waveform_job", "missing_or_changed")},
         "waveform": {k: wave[k] for k in ("pgb", "total", "stats")},
+    }
+    if persist:
+        archive = str(task.root)
+        return {
+            "archive": archive,
+            "pin": pin,
+            "read_command": f'python -B -m pscad_light read "{archive}" {pin} notebook',
+            "serve_command": f'python -B -m pscad_light serve "{archive}" {pin}',
+            **summary,
+        }
+    return {
+        "pin": pin,
+        **summary,
+        "tip": "Pass --out <dir> to keep the archive and print read/serve commands.",
     }
 
 
@@ -75,13 +84,13 @@ def main() -> None:
     args = parser.parse_args()
     if args.out is None:
         with tempfile.TemporaryDirectory(prefix="pscad-light-quickstart-") as tmp:
-            result = _run_demo(Path(tmp))
+            result = _run_demo(Path(tmp), persist=False)
     else:
         out_dir = args.out.resolve()
         if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
             parser.error(f"--out directory must be empty or not exist: {out_dir}")
         out_dir.mkdir(parents=True, exist_ok=True)
-        result = _run_demo(out_dir)
+        result = _run_demo(out_dir, persist=True)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

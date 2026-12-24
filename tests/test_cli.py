@@ -112,4 +112,5 @@ def test_publish_cli_lock_error_exits_cleanly(tmp_path, monkeypatch, capsys):
         cli.main()
     assert error.value.code == 2
     out, err = capsys.readouterr()
-    assert not out and "publish lock exists" in err and "Traceback" not in err
+    assert not out and "publish lock active (writing)" in err and "Traceback" not in err
+    assert str(task.root) not in err and "remove the 'writing' file" in err

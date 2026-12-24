@@ -260,7 +260,12 @@ def main():
     if args.action == "publish":
         try:
             print(publish(args.directory, json.load(sys.stdin), args.previous))
-        except (FileExistsError, RuntimeError, ValueError) as exc:
+        except FileExistsError:
+            parser.error(
+                "publish lock active (writing); if no concurrent publish is running, "
+                "remove the 'writing' file in the target archive directory and retry"
+            )
+        except (RuntimeError, ValueError) as exc:
             parser.error(str(exc))
         return
     if args.action == "list":

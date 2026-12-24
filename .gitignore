@@ -18,3 +18,4 @@ __pycache__/
 /playwright-report/
 /docs/implementation-reports/
 /docs/*_report.md
+pscad-light-demo/
