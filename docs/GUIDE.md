@@ -11,7 +11,7 @@ PSCAD Light 是面向 PSCAD 仿真实验的轻量级只读复查 MCP 与科研�
 
 ## 安装与卸载
 
-`pscad-light 0.1.3` 已将 `mcp` 设为默认依赖，并随包携带 `pscad-sdk-edit` Skill（`SKILL.md` 及 4 份 `references/*.md`）。若遇本机代理超时，可先清空 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 等代理环境变量。
+`pscad-light 0.1.3` 默认依赖 `mcp`，随包提供 `pscad-sdk-edit` Skill（`SKILL.md` 及 4 份 `references/*.md`）。
 
 推荐使用 `setup` 一条命令同时完成 MCP 注册/卸载与 Skill 投放（可选 `--project <dir>`、`--force`、`--remove`、`--dry-run`）：
 
@@ -41,7 +41,7 @@ pwsh -NoProfile -File ./tools/pscad-light-plugin.ps1 -Action status -CodexHome $
 
 - 将 `-Action` 改为 `upgrade` 可更新同一 marketplace 下的当前版本；改为 `uninstall` 仅移除 `pscad-light` marketplace 与插件缓存，不删除用户 Skill 或实验目录。
 - 插件进程按当前会话工作目录定位唯一 PSCAD 工程，只读该工程旁 `.pscad-light/` 中的实验记录。`notebook` 列出可复查实验摘要，后续工具用 `job_id` 定位记录。
-- 首次安装后启动新会话，核对已登记、已安装、已启用、Skill 可发现和 MCP 已连接五个状态。在 Windows 沙箱环境中若子进程被客户端拦截，属客户端运行环境限制。
+- 首次安装后启动新会话，确认 marketplace 已登记、插件已安装并启用、Skill 可发现、MCP 已连接。
 
 ## 实验记录与侧目录
 
@@ -181,14 +181,14 @@ pscad-light repl stop --project $project
 
 ## 验证与重放
 
-常规开发在仓库根目录运行定向测试与镜像校验：
+可在仓库根目录运行定向测试并校验插件镜像。
 
 ```powershell
 python -B -m pytest -q tests/test_cli.py tests/test_review.py
 python -B tools/plugin_delivery.py --check
 ```
 
-评审归档时可使用只读重放脚本核对交接目录（勿传含模型子目录的工作目录）：
+只读重放时请传入归档目录，勿传入含模型子目录的工作目录。
 
 ```powershell
 python -I -B tests/replay.py $archive $pin --audit
