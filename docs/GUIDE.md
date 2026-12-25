@@ -111,9 +111,21 @@ $pin = Get-Content -Raw -Encoding utf8 $fieldsFile | pscad-light publish $archiv
 
 ## 案例发现与脚本冻结
 
+### 继续上次的研究
+
+先读课题已有首页的**工程笔记**，确认基准模型、选用理由和约束。没有首页时，可直接打开主题 README，例如 `.pscad-light/cases/recovery/README.md`。同目录下的模型共享侧目录，即使指定了工程文件，也要核对记录对应的模型路径和版本。文档可沿用原位置和写法。
+
+用一份**研究笔记**比较同一问题下的多次实验。例如研究故障恢复时间时，两次故障的清除时刻不同，直接按仿真绝对时间叠图会混淆恢复用时。先核对测点和单位，以各自清除时刻为时间零点，统一观察窗口和恢复判据。收尾只更新变化，写清失败条件、方案取舍、未决项和下一步。
+
+从主题笔记用相对链接指向每份**实验记录**（如 `../../experiments/experiment-A/note.json`），记下 `job_id` 和笔记修订摘要。单次实验仍用原有五字段。按下文的 `notebook` 核对已发布记录，再查重开读回、编译件或波形。若证据与笔记冲突、修订不符或链接缺件，列明差异并将相关结论保留为未决。
+
+离线图表另关联输入修订、通道、分析参数与冻结脚本清单（如 `../../freeze/experiments/plot-A/manifest.json`）。复算前核对实际执行版本，不能用后来改动的工作版或整理版代替。后续改进见[长期路线图](ARCHITECTURE.md#长期路线图)。
+
 ### 只读案例发现
 
 `pscad-light list <project-or-case>`（或 `pscad_light.discovery.list_cases(project_path)`）只读枚举工程旁 `.pscad-light/` 中的案例目录、`experiments/experiment-*/` 与带上下文文件的直接子目录，不扫描工程外目录、不执行脚本、不加载 SDK、不返回波形。输出 JSON 分别报告 `working`、`frozen`、`evidence` 状态；缺失内容标为 `unknown`/`incomplete`，损坏或越界项列入 `issues`。
+
+按 `list` 返回的 `sources` 打开 Markdown 原文并自行跟随链接，普通 Markdown 不会出现在 `notebook` 中。当前 `list` 不识别侧目录根部的 `.pscad-light/README.md`，还可能报 `case directory required`。运行清单摘要可能漏列，可查 `experiment` 的 `stages.dispatch.facts.run_manifest_sha256`，缺失时保留未知。
 
 ### 冻结与验真
 
@@ -131,7 +143,7 @@ python -B -m pscad_light verify .pscad-light/freeze/experiments/case-123 `
 
 ## 只读复查
 
-独立复查时仅交付 `note.json` 及可达的 SHA-256 命名 `.blob`，并从可信渠道获取笔记修订摘要 `$pin`。单笔记复查启动命令：
+独立复查时仅交付 `note.json` 及可达的 SHA-256 命名 `.blob`，脚本与私有清单不随包分享。从可信渠道获取笔记修订摘要 `$pin`，用以下命令启动单笔记复查。
 
 ```powershell
 pscad-light serve $archive $pin
@@ -141,7 +153,7 @@ pscad-light serve $archive $pin
 
 | 工具 | 参数与读法 |
 | --- | --- |
-| `notebook` | 无参数。列出工程下可复查实验摘要，区分 `fields` 中的记录主张与 `ref` 中的版本、作业和快照。 |
+| `notebook` | 无参数。工程级 `serve-project` 在 `cases[]` 列出可复查实验及当前修订。单笔记 `serve` 或 `read` 用传入的摘要校验当前笔记。区分 `fields` 中的主张与 `ref` 中的版本、作业和快照。 |
 | `experiment` | 传 `job_id`。查看 `record.input`、`solver`、`stages`、`missing_or_changed`、`native` 与 `input_status`。 |
 | `evidence` | 传 `job_id` 与 `section`。`events`、`logs` 可直接读；`compiled`/`index` 传原名作 `name`；`model` 传 `stage` 与 `name`，可选 `compare_to` 输出逐行差异。每页最多 200 行。 |
 | `waveform` | 传 `job_id` 与整数数组 `pgb`，返回时间与所选原生文本列。`offset` 从 0 计，每页最多 1000 行。 |
