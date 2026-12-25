@@ -125,7 +125,7 @@ $pin = Get-Content -Raw -Encoding utf8 $fieldsFile | pscad-light publish $archiv
 
 `pscad-light list <project-or-case>`（或 `pscad_light.discovery.list_cases(project_path)`）只读枚举工程旁 `.pscad-light/` 中的案例目录、`experiments/experiment-*/` 与带上下文文件的直接子目录，不扫描工程外目录、不执行脚本、不加载 SDK、不返回波形。输出 JSON 分别报告 `working`、`frozen`、`evidence` 状态；缺失内容标为 `unknown`/`incomplete`，损坏或越界项列入 `issues`。
 
-按 `list` 返回的 `sources` 打开 Markdown 原文并自行跟随链接，普通 Markdown 不会出现在 `notebook` 中。当前 `list` 不识别侧目录根部的 `.pscad-light/README.md`，还可能报 `case directory required`。运行清单摘要可能漏列，可查 `experiment` 的 `stages.dispatch.facts.run_manifest_sha256`，缺失时保留未知。
+按 `list` 返回的 `sources` 阅读案例原文。工程首页 `.pscad-light/README.md` 请直接打开，`list` 跳过它，普通 Markdown 不进入 `notebook`。运行清单摘要取自显式清单、笔记、旧版快照顶层或派发事实。缺失或冲突时显示 `unknown`，冲突见该案例的 `issues`。可用 `experiment` 的 `stages.dispatch.facts.run_manifest_sha256` 核对派发时的记录，摘要相符只说明文件关联。
 
 ### 冻结与验真
 

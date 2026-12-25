@@ -6,6 +6,10 @@ import pytest
 
 from pscad_light.discovery import list_cases
 from pscad_light import __main__ as cli
+from pscad_light.record import Capture
+from pscad_light.review import ProjectReview, Review
+from pscad_light.store import encode, publish, put
+from sample import fields, sample
 
 
 def project(tmp_path):
@@ -138,3 +142,95 @@ def test_list_cli_outputs_stable_json(tmp_path, monkeypatch, capsys):
     output = capsys.readouterr().out
     result = json.loads(output)
     assert result["cases"][0]["context"]["research_question"] == "CLI discovery"
+
+
+def _file_hashes(root):
+    return {p: hashlib.sha256(p.read_bytes()).digest() for p in root.rglob("*") if p.is_file()}
+
+
+def test_list_capture_run_manifest_sha256(tmp_path):
+    project_path, sidecar = project(tmp_path)
+    task = Capture.for_project(project_path, "one", "study", "synthetic")
+    model = sidecar / "runs" / "model.txt"
+    model.write_text("synthetic input")
+    key = "run_manifest_sha256"
+    sha = hashlib.sha256(b'{"entrypoint":"run.py"}').hexdigest()
+    task.prepare({model.name: model}, {"output_filename": "Data.out"}, facts={key: sha})
+    task.finish()
+    pin = publish(task.root, fields())
+
+    before = _file_hashes(tmp_path)
+    job = task.job["job_id"]
+    report = Review(task.root, pin).experiment(job)
+    experiment, = list_cases(project_path)["cases"]
+    assert experiment["context"]["job_id"] == report["record"]["job_id"] == job
+    assert experiment["context"][key] == report["stages"]["dispatch"]["facts"][key] == sha
+    assert _file_hashes(tmp_path) == before
+
+    # Keep legacy and conflicting inputs separate from the published record.
+    cases = sidecar / "cases"
+    for name in ("case", "manifest", "run_manifest", "note"):
+        (cases / name).mkdir(parents=True)
+        write_json(cases / name / f"{name}.json", {key: sha})
+    (cases / "text").mkdir()
+    (cases / "text" / "README.md").write_text(f"run manifest sha256: {sha}")
+    other = "0" * 64
+    for name, snapshot in {
+        "legacy": {key: sha},
+        "same": {key: sha.upper(), "facts": {key: sha}},
+        "split": {key: other, "facts": {key: sha}},
+        "explicit": {"facts": {key: sha}},
+        "missing": {},
+        "invalid": {"facts": {key: "bad"}},
+    }.items():
+        folder = cases / name
+        folder.mkdir()
+        write_json(folder / "job.json", {"snapshots": {"dispatch": put(folder, encode(snapshot))}})
+    write_json(cases / "same" / "case.json", {key: sha})
+    write_json(cases / "same" / "manifest.json", {key: sha.upper()})
+    write_json(cases / "explicit" / "case.json", {key: other})
+
+    before = _file_hashes(tmp_path)
+    rows = {c["name"]: c for c in list_cases(project_path)["cases"]}
+    assert _file_hashes(tmp_path) == before
+    for name in ("case", "manifest", "run_manifest", "note", "text", "legacy", "same"):
+        assert rows[name]["context"][key] == sha
+        assert not rows[name]["issues"]
+    for name in ("split", "explicit", "missing", "invalid"):
+        assert rows[name]["context"][key] == "unknown"
+    for name in ("split", "explicit"):
+        assert "conflicting run_manifest_sha256" in rows[name]["issues"]
+    assert "run_manifest_sha256: invalid digest" in rows["invalid"]["issues"]
+
+
+def test_list_and_notebook_ignore_sidecar_root_readme(tmp_path):
+    project_path, sidecar = project(tmp_path)
+    (sidecar / "experiments").mkdir()
+    task, _ = sample(sidecar / "experiments")
+    topic = sidecar / "cases" / "recovery"
+    topic.mkdir(parents=True)
+    (topic / "README.md").write_text("Research question: recovery")
+    ordinary = sidecar / "demo"
+    ordinary.mkdir()
+    marker = tmp_path / "executed"
+    (ordinary / "run.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()")
+
+    def read():
+        before = _file_hashes(tmp_path)
+        result = list_cases(project_path), ProjectReview(project_path).notebook()
+        assert _file_hashes(tmp_path) == before
+        assert not marker.exists()
+        return result
+
+    listing, notebook = read()
+    sources = {c["id"]: c["sources"] for c in listing["cases"]}
+    assert "demo" in sources and "cases/recovery/README.md" in sources["cases/recovery"]
+    assert [c["job_id"] for c in notebook["cases"]] == [task.job["job_id"]]
+    assert listing["issues"] == notebook["issues"] == []
+    (sidecar / "README.md").write_text("Research question: project overview")
+    with_home, notes = read()
+    assert with_home["issues"] == notes["issues"] == []
+    assert (with_home, notes) == (listing, notebook)
+    (sidecar / "cases" / "README.md").write_text("unexpected file")
+    for result in read():
+        assert result["issues"] == ["cases/README.md: case directory required"]

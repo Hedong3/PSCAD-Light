@@ -21,6 +21,7 @@ NOTE_NAMES = ("note.md", "notes.md")
 SCRIPT_SUFFIXES = {".py", ".ps1", ".m", ".bat", ".cmd"}
 CONTEXT_NAMES = set(MANIFEST_NAMES + README_NAMES + NOTE_NAMES + ("job.json", "note.json"))
 FREEZE_DIR = "freeze"
+RUN_SHA = "run_manifest_sha256"
 HEX64_RE = re.compile(r"[0-9a-fA-F]{64}")
 
 FIELD_ALIASES = {
@@ -100,7 +101,9 @@ def _labelled_text(text: str) -> dict[str, object]:
             continue
         label, value = (part.strip() for part in line.split(sep, 1))
         field = LABEL_TO_FIELD.get(label.casefold())
-        if field in LIST_FIELDS:
+        if field == RUN_SHA:
+            result.setdefault(field, []).append(value)
+        elif field in LIST_FIELDS:
             result.setdefault(field, []).extend(_split_list(value))
         elif field is not None and value:
             result[field] = value
@@ -115,8 +118,12 @@ def _children(root: Path, sidecar: Path, issues: list[str]) -> list[Path]:
     except OSError as exc:
         issues.append(f"{root.relative_to(sidecar).as_posix()}: {exc}")
         return []
-    dirs = [p for p in children if p.is_dir()]
-    issues.extend(f"{p.relative_to(sidecar).as_posix()}: case directory required" for p in children if not p.is_dir())
+    dirs = []
+    for p in children:
+        if p.is_dir():
+            dirs.append(p)
+        elif not (root == sidecar and p.name == "README.md" and p.is_file()):
+            issues.append(f"{p.relative_to(sidecar).as_posix()}: case directory required")
     return dirs
 
 
@@ -148,6 +155,7 @@ def _state(metadata: dict, job: dict | None) -> dict[str, str]:
 
 def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
     issues, sources, metadata, freeze_context = [], [], {}, None
+    manifest_hashes = []
     for name in MANIFEST_NAMES:
         path = case / name
         value, raw = _json_file(path, sidecar, issues)
@@ -162,7 +170,9 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
                 **{k: value.get(k, "unknown") for k in ("entrypoint", "job_id", "request_id", "source_revision", "input_digest", "purpose")},
             }
         for key, item in value.items():
-            if key not in metadata:
+            if key == RUN_SHA:
+                manifest_hashes.append(item)
+            elif key not in metadata:
                 metadata[key] = item
             elif metadata[key] != item:
                 issues.append(f"{rel}: conflicting {key}")
@@ -178,7 +188,9 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
     for path in text_paths:
         if (raw := _read_optional(path, sidecar, issues)) is not None:
             sources.append(path.relative_to(sidecar).as_posix())
-            text_values.update(_labelled_text(raw.decode("utf-8-sig")))
+            labels = _labelled_text(raw.decode("utf-8-sig"))
+            manifest_hashes.extend(labels.pop(RUN_SHA, []))
+            text_values.update(labels)
 
     job, _ = _json_file(case / "job.json", sidecar, issues)
     note, note_raw = _json_file(case / "note.json", sidecar, issues)
@@ -191,8 +203,10 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
         dispatch = job.get("snapshots", {}).get("dispatch") if isinstance(job.get("snapshots"), dict) else None
         if isinstance(dispatch, str):
             snapshot, _ = _json_file(case / (dispatch + ".blob"), sidecar, issues)
-            if snapshot is not None and (sha := _lookup(snapshot, "run_manifest_sha256")) is not None:
-                metadata.setdefault("run_manifest_sha256", sha)
+            if snapshot is not None:
+                manifest_hashes.append(snapshot.get(RUN_SHA))
+                if isinstance(facts := snapshot.get("facts"), dict):
+                    manifest_hashes.append(facts.get(RUN_SHA))
     if note_raw is not None:
         sources.append((case / "note.json").relative_to(sidecar).as_posix())
         if isinstance(note, dict):
@@ -200,6 +214,9 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
                 metadata.setdefault("job_id", note["ref"].get("job_id"))
             note_fields = note.get("fields") if isinstance(note.get("fields"), dict) else {}
             for field in FIELD_ALIASES:
+                if field == RUN_SHA:
+                    manifest_hashes.extend((note.get(field), note_fields.get(field)))
+                    continue
                 value = _lookup(note, field) or (_lookup(note_fields, field) if note_fields else None)
                 if value is not None:
                     metadata.setdefault(field, value)
@@ -211,10 +228,17 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
         for val in (metadata.get(field) if metadata.get(field) not in (None, "") else text_values.get(field, _lookup(metadata, field)),)
     }
 
-    sha_value = context["run_manifest_sha256"]
-    if sha_value != "unknown" and (not isinstance(sha_value, str) or not HEX64_RE.fullmatch(sha_value)):
-        issues.append("run_manifest_sha256: invalid digest")
-        context["run_manifest_sha256"] = "unknown"
+    valid = {}
+    for sha in manifest_hashes:
+        if sha in (None, "", "unknown"):
+            continue
+        if isinstance(sha, str) and HEX64_RE.fullmatch(sha):
+            valid[sha.lower()] = sha
+        else:
+            issues.append("run_manifest_sha256: invalid digest")
+    if len(valid) > 1:
+        issues.append("conflicting run_manifest_sha256")
+    context[RUN_SHA] = next(iter(valid.values())) if len(valid) == 1 else "unknown"
     if context["trusted_note_revision"] == "unknown" and isinstance(note, dict) and isinstance(note.get("record"), str):
         context["trusted_note_revision"] = digest(note_raw)
     if not context["script_entrypoints"]:

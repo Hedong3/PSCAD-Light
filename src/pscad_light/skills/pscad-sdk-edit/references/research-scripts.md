@@ -20,7 +20,7 @@
 
 对需追溯脚本的求解，在工程操作前冻结实际入口、必要的本地模块和配置。将新 `job_id`、冻结文件 SHA-256 和实际参数记入私有运行清单。派发前计算清单全文 SHA-256，在传给 `Capture.prepare(..., facts, ...)` 的事实字典中记录 `run_manifest_sha256`。
 
-从工程级 `notebook` 的 `cases[]` 取作业号和当前修订。独立复查须另从可信渠道取得修订摘要。固定修订后经 `notebook.ref.job_id` 查 `experiment`，用 `stages.dispatch.facts` 中的摘要核对私有清单，再核对作业号和冻结文件。此字段由调用方提供，`list` 可能漏读。Capture 只记录事实，不执行脚本或验证清单。摘要只能关联文件，实际入口、导入与参数生效须另有证据。脚本、私有清单和秘密不进分享包，秘密也不写入 facts。
+从工程级 `notebook` 的 `cases[]` 取作业号和当前修订。独立复查须另从可信渠道取得修订摘要。固定修订后经 `notebook.ref.job_id` 查 `experiment`，用 `stages.dispatch.facts.run_manifest_sha256` 核对私有清单，再核对作业号和冻结文件。`list` 同时读取派发事实、旧版快照顶层、显式清单和笔记。摘要缺失或冲突时返回 `unknown`，冲突见案例的 `issues`。摘要由调用方提供，只用于关联，实际入口、导入与参数生效须另有证据。脚本、私有清单和秘密不进分享包，秘密也不写入 facts。
 
 `pscad_light freeze` 和 `verify` 是最小机械入口。它们只处理工程旁私有副本和 `manifest schema_version=1`，不定义脚本模板，也不执行脚本、加载 SDK、启动 PSCAD 或把正文写入 `.blob`。无 `job_id` 的离线分析使用 `source_revision`、输入摘要和分析参数。`verify` 的 `matched` 只表示摘要和关联键防串档。
 
@@ -30,4 +30,4 @@
 
 原始 `.pscx`、`.pswx`、`.pslx` 只读，禁止把它们作为 SDK 输入或把副本嵌套进工程输入目录。目录含多个工程文件时必须明确指定 project/case，符号链接和 Windows reparse path 被拒绝。插件缓存、Codex 日志和系统日志不属于科研侧目录。
 
-用 `pscad-light list <project-or-case>` 或 `pscad_light.discovery.list_cases(project_path)` 只读发现案例、来源文件及工作版、冻结版和证据状态。按 `sources` 自行阅读 Markdown 和相对链接，`notebook` 不收录普通 Markdown。侧目录根部的 `.pscad-light/README.md` 当前不被 `list` 识别，还可能报 `case directory required`。留意 `unknown`、`incomplete` 和 `issues`，记录存在不能证明求解成功。
+用 `pscad-light list <project-or-case>` 或 `pscad_light.discovery.list_cases(project_path)` 只读发现案例、来源文件及工作版、冻结版和证据状态。按 `sources` 自行阅读 Markdown 和相对链接。工程首页 `.pscad-light/README.md` 须直接阅读，`list` 不将它列为案例，`notebook` 不收录普通 Markdown。留意 `unknown`、`incomplete` 和 `issues`，记录存在不能证明求解成功。
