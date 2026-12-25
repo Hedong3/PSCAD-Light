@@ -1,35 +1,55 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
+from zipfile import ZipFile
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "packaging" / "plugin"
 
 
-def run_delivery(*args):
+@pytest.fixture
+def checkout(tmp_path):
+    root = tmp_path / "source"
+    (root / "tools").mkdir(parents=True)
+    shutil.copy(ROOT / "tools/plugin_delivery.py", root / "tools")
+    shutil.copy(ROOT / "pyproject.toml", root)
+    shutil.copytree(ROOT / "src/pscad_light", root / "src/pscad_light")
+    shutil.copytree(PLUGIN, root / "packaging/plugin", ignore=shutil.ignore_patterns("skills", "runtime"))
+    return root
+
+
+def run_delivery(root, *args):
     return subprocess.run(
         [sys.executable, "-B", "tools/plugin_delivery.py", *args],
-        cwd=ROOT,
+        cwd=root,
         capture_output=True,
         text=True,
         encoding="utf-8",
     )
 
 
-def test_generated_plugin_mirrors_and_manifest_are_consistent():
-    result = run_delivery("--check")
+def test_generated_plugin_mirrors_and_manifest_are_consistent(checkout):
+    plugin = checkout / "packaging/plugin"
+    assert run_delivery(checkout, "--check").returncode != 0
+    assert not (plugin / "runtime").exists() and not (plugin / "skills").exists()
+    result = run_delivery(checkout, "--sync", "--check")
     assert result.returncode == 0, result.stderr
-    assert (PLUGIN / "skills/pscad-sdk-edit/SKILL.md").read_bytes() == (
+    assert run_delivery(checkout, "--sync").returncode == 0
+    assert run_delivery(checkout, "--check").returncode == 0
+    assert (plugin / "skills/pscad-sdk-edit/SKILL.md").read_bytes() == (
         ROOT / "src/pscad_light/skills/pscad-sdk-edit/SKILL.md"
     ).read_bytes()
     src_refs = sorted((ROOT / "src/pscad_light/skills/pscad-sdk-edit/references").glob("*.md"))
     assert len(src_refs) == 4
     for source in src_refs:
-        target = PLUGIN / "skills/pscad-sdk-edit/references" / source.name
+        target = plugin / "skills/pscad-sdk-edit/references" / source.name
         assert target.is_file()
         assert target.read_bytes() == source.read_bytes()
     with (ROOT / "pyproject.toml").open("rb") as stream:
@@ -41,6 +61,46 @@ def test_generated_plugin_mirrors_and_manifest_are_consistent():
         "version": version,
         "description": "PSCAD Light read-only review MCP and Skill",
     }
+
+    source = checkout / "src/pscad_light/discovery.py"
+    target = plugin / "runtime/pscad_light/discovery.py"
+    source.write_bytes(source.read_bytes() + b"\n")
+    assert run_delivery(checkout, "--check").returncode != 0
+    assert target.read_bytes() != source.read_bytes()
+    assert run_delivery(checkout, "--sync").returncode == 0
+    assert target.read_bytes() == source.read_bytes()
+
+
+def test_plugin_delivery_rejects_incomplete_or_extra_files(checkout):
+    assert run_delivery(checkout, "--sync").returncode == 0
+    plugin = checkout / "packaging/plugin"
+    stale = plugin / "runtime/pscad_light/old.py"
+    stale.write_bytes(b"keep")
+    for option in ("--check", "--sync"):
+        result = run_delivery(checkout, option)
+        assert result.returncode != 0 and "old.py" in result.stderr
+        assert stale.read_bytes() == b"keep"
+    stale.unlink()
+    name = "skills/pscad-sdk-edit/references/connection.md"
+    (plugin / name).unlink()
+    assert run_delivery(checkout, "--check").returncode != 0
+    (checkout / "src/pscad_light" / name).unlink()
+    assert run_delivery(checkout, "--sync").returncode != 0
+
+
+def test_portable_zip_matches_delivery(checkout, tmp_path):
+    bundle = tmp_path / "pscad-light-plugin.zip"
+    plugin = checkout / "packaging/plugin"
+    cache = plugin / "runtime/pscad_light/__pycache__"
+    cache.mkdir(parents=True)
+    (cache / "setup.pyc").write_bytes(b"ignore")
+    result = run_delivery(checkout, "--zip", bundle)
+    assert result.returncode == 0, result.stderr
+    with ZipFile(bundle) as archive:
+        assert len(archive.namelist()) == len(set(archive.namelist())) == 21
+        assert ".agents/plugins/marketplace.json" in archive.namelist()
+        for name in archive.namelist():
+            assert "__pycache__" not in name and archive.read(name) == (plugin / name).read_bytes()
 
 
 def test_mcp_uses_session_project_discovery():
@@ -80,3 +140,8 @@ def test_installer_has_explicit_actions_and_conflict_guards():
     assert '"plugin", "remove"' in text
     assert '"--marketplace", $marketplaceName' in text
     assert 'import mcp' in text
+    assert 'if ($Action -in @("install", "upgrade"))' in text
+    assert "--sync" in text and "--check" not in text
+    assert "mcp add review --env" in text and "PSCAD_LIGHT_REVIEW_VERSION=" in text
+    assert "review registration conflict" in text and "reviewRegistration" in text
+    assert "mcp remove review" in text

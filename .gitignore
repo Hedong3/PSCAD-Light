@@ -21,3 +21,5 @@ __pycache__/
 pscad-light-demo/
 /AGENTS.md
 /docs/PLAN.md
+/packaging/plugin/runtime/pscad_light/
+/packaging/plugin/skills/pscad-sdk-edit/

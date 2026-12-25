@@ -13,10 +13,10 @@ PSCAD Light 是面向 PSCAD 仿真实验的轻量级只读复查 MCP 与科研�
 
 `pscad-light 0.1.3` 默认依赖 `mcp`，随包提供 `pscad-sdk-edit` Skill（`SKILL.md` 及 4 份 `references/*.md`）。
 
-推荐使用 `setup` 一条命令同时完成 MCP 注册/卸载与 Skill 投放（可选 `--project <dir>`、`--force`、`--remove`、`--dry-run`）：
+推荐用 `setup` 一次注册 MCP 并投放 Skill。以下以 Codex 为例，其他客户端将 `--agent` 改为 `claude` 或 `gemini`。可选 `--project <dir>`、`--force`、`--dry-run`，加 `--remove` 卸载。
 
 ```powershell
-uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent claude|codex|gemini [--remove]
+uvx --from "git+https://github.com/Hedong3/PSCAD-Light.git" pscad-light setup --agent codex
 ```
 
 分步手动挂载与卸载命令见 [README.md](../README.md#安装方法)。
@@ -30,18 +30,26 @@ pscad-light install-skill --target <目录>
 
 ## Codex Plugin 安装、升级与卸载
 
-仓库内 [portable Plugin](../packaging/plugin/README.md) 将 MCP、Skill、版本清单与运行时入口作为一个整体交付。操作前先运行镜像校验，并将范围限定到显式指定的 `CODEX_HOME`：
+上面的 `setup` 使用包内资源，无需插件目录。若通过 Codex 管理 [portable Plugin](../packaging/plugin/README.md)，请在源码仓库根目录运行安装器，指定目标客户端实际使用的 `CODEX_HOME`。需要 Codex CLI 和能导入 `mcp` 的 Python 3.11+。
 
 ```powershell
-python -B tools/plugin_delivery.py --check
 $codexHome = Read-Host '目标 CODEX_HOME 的绝对路径'
 pwsh -NoProfile -File ./tools/pscad-light-plugin.ps1 -Action install -CodexHome $codexHome
-pwsh -NoProfile -File ./tools/pscad-light-plugin.ps1 -Action status -CodexHome $codexHome
 ```
 
-- 将 `-Action` 改为 `upgrade` 可更新同一 marketplace 下的当前版本；改为 `uninstall` 仅移除 `pscad-light` marketplace 与插件缓存，不删除用户 Skill 或实验目录。
-- 插件进程按当前会话工作目录定位唯一 PSCAD 工程，只读该工程旁 `.pscad-light/` 中的实验记录。`notebook` 列出可复查实验摘要，后续工具用 `job_id` 定位记录。
-- 首次安装后启动新会话，确认 marketplace 已登记、插件已安装并启用、Skill 可发现、MCP 已连接。
+安装和升级先从 `src/pscad_light` 生成并校验插件。Skill 由插件提供。安装器还会在指定的 `CODEX_HOME` 内注册一个同名普通 MCP 服务 `review`，指向已安装缓存的 `bin/serve.cmd`，不固定工程目录。该注册对使用此目录的会话生效。若已有普通 `review` 不属于本安装器或配置被改过，安装和升级会停止并保留原项。
+
+`serve-project` 需要以仅含一个 PSCAD 工程文件的目录启动。裸插件可能从插件缓存目录启动，生成文件或解压 ZIP 都不能保证工作目录正确。仅在 Codex CLI 0.177.4 验证过普通入口优先并继承线程工程目录。其他版本和桌面客户端需另行核对。新开工程会话，确认 Skill 可发现、MCP 已连接，核对 `notebook` 返回的工程及作业后再按 `job_id` 复查。
+
+沿用同一命令和 `-CodexHome`，按需替换 `-Action`。
+
+- `upgrade` 更新插件和注册入口。同版本重新生成不会刷新已安装缓存，需要替换同版内容时先卸载再安装。
+- `status` 的 `reviewRegistration` 为 `ready` 仅表示注册匹配。`plugin-only` 表示仅有裸插件入口，`missing`、`stale` 和 `conflict` 分别表示缺失、失效和冲突。`skillSha256` 只反映本地插件目录，缺失时为 `null`。
+- `uninstall` 移除本插件及其来源，仅删除安装器创建且仍匹配的普通注册。自定义项会保留，如其指向已移除的缓存，需自行核对路径。状态及卸载不生成镜像，也不要求 Python 或 MCP。
+
+源码 ZIP 不含生成文件。手动注册前在仓库根目录运行 `python -B tools/plugin_delivery.py --sync`。生成器只更新清单内文件，遇到意外文件会停止，请先核对并移走。
+
+离线交付可运行 `python -B tools/plugin_delivery.py --zip ../pscad-light-plugin.zip`，在仓库外创建新文件。解压时保留隐藏的 `.agents`，可将解压根目录注册为本地 marketplace。此方式仅提供裸插件，不会创建普通注册，运行依赖需另备。
 
 ## 实验记录与侧目录
 
@@ -181,7 +189,7 @@ pscad-light repl stop --project $project
 
 ## 验证与重放
 
-可在仓库根目录运行定向测试并校验插件镜像。
+可在仓库根目录运行定向测试，并只读校验已生成的插件。
 
 ```powershell
 python -B -m pytest -q tests/test_cli.py tests/test_review.py
