@@ -181,7 +181,7 @@ pscad-light repl stop --project $project
 
 ## 验证与重放
 
-常规开发在仓库根目录运行定向测试与镜像校验（详见 [AGENTS.md](../AGENTS.md#3-精简验证分层)）：
+常规开发在仓库根目录运行定向测试与镜像校验：
 
 ```powershell
 python -B -m pytest -q tests/test_cli.py tests/test_review.py
