@@ -10,10 +10,11 @@ from .store import blob, checked, decode_text, digest, encode
 
 
 class Review:
-    def __init__(self, root, pin):
+    def __init__(self, root, pin, *, project_archive=False):
         self.root = Path(root)
-        self.note = json.loads(checked(self.root / "note.json", pin))
-        self.job = json.loads(blob(self.root, self.note["record"]))
+        self._project_archive = project_archive
+        self.note = json.loads(checked(self.root / "note.json", pin, archive=project_archive))
+        self.job = json.loads(self._blob(self.note["record"]))
         j = self.job
         ref = {k: j[k] for k in ("job_id", "run_id", "snapshot_id", "input_id")}
         stage = "posthoc" if j["status"] == "posthoc" else "dispatch"
@@ -26,8 +27,11 @@ class Review:
         """Start here. Author statements are claims. Use ref.job_id to inspect the evidence."""
         return dict(revision=self.pin, **self.note)
 
+    def _blob(self, key):
+        return blob(self.root, key, archive=self._project_archive)
+
     def _snapshot(self, stage):
-        return json.loads(blob(self.root, self.job["snapshots"][stage]))
+        return json.loads(self._blob(self.job["snapshots"][stage]))
 
     def _check(self, job_id):
         if job_id != self.job["job_id"]:
@@ -49,7 +53,7 @@ class Review:
                 if key in verified:
                     continue
                 try:
-                    blob(self.root, key)
+                    self._blob(key)
                     verified.add(key)
                 except (ValueError, OSError):
                     missing.append(f"{stage}/{name}")
@@ -59,7 +63,7 @@ class Review:
             try:
                 if not key:
                     raise ValueError("missing")
-                blob(self.root, key)
+                self._blob(key)
             except (ValueError, OSError):
                 missing.append(name)
         if not j.get("compiled"):
@@ -72,7 +76,7 @@ class Review:
     def experiment(self, job_id: str) -> dict[str, object]:
         """Input and job receipt, observed SDK facts by stage, artifact names, PGB and gaps."""
         self._check(job_id)
-        return self._report(native.read(self.root, self.job)[0])
+        return self._report(native.read(self.job, self._blob)[0])
 
     def _report(self, native_info):
         j = self.job
@@ -120,12 +124,12 @@ class Review:
                 key = j["logs"]
             else:
                 raise ValueError("unknown section")
-            lines = decode_text(blob(self.root, key)).splitlines()
+            lines = decode_text(self._blob(key)).splitlines()
             ids = [key]
             if compare_to and section == "model":
                 other = self._snapshot(compare_to)["files"][name]
                 ids.append(other)
-                lines = list(difflib.unified_diff(lines, decode_text(blob(self.root, other)).splitlines(),
+                lines = list(difflib.unified_diff(lines, decode_text(self._blob(other)).splitlines(),
                                                   stage, compare_to, lineterm=""))
         except ValueError as exc:
             if str(exc).startswith("unsupported text encoding"):
@@ -146,7 +150,7 @@ class Review:
                 or len(pgb) != len(set(pgb)) or any(type(i) is not int for i in pgb)
                 or type(summary) is not bool or type(step) is not int or step < 1):
             raise ValueError("invalid page or PGB selection")
-        info, table = native.read(self.root, self.job)
+        info, table = native.read(self.job, self._blob)
         report = self._report(info)
         if any(i not in table for i in pgb):
             raise ValueError("unavailable or changed column")
@@ -180,11 +184,11 @@ class ProjectReview:
             case_id = item["id"]
             directory = self.layout["root"] / case_id
             note_path = directory / "note.json"
-            if not note_path.is_file():
+            if note_path.relative_to(self.layout["root"]).as_posix() not in item["sources"]:
                 continue
             try:
-                note_pin = digest(checked(note_path))
-                reader = Review(directory, note_pin)
+                note_pin = digest(checked(note_path, archive=True))
+                reader = Review(directory, note_pin, project_archive=True)
             except (FileNotFoundError, NotADirectoryError, PermissionError,
                     OSError, ValueError, json.JSONDecodeError):
                 self.issues.append(f"{case_id}: unreadable review record")

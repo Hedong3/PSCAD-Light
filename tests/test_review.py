@@ -5,7 +5,8 @@ from xml.etree import ElementTree
 import pytest
 
 from pscad_light.record import BuildLog, Capture, lookup, terminal
-from pscad_light.review import Review
+from pscad_light.paths import sidecar_layout
+from pscad_light.review import ProjectReview, Review
 from pscad_light.store import digest, encode, publish, put
 from sample import fields, sample
 
@@ -43,6 +44,24 @@ def test_compare_failures_and_missing(tmp_path):
     assert "reopened" in result["missing_or_changed"]
     assert result["input_status"] == "unverified"
     assert "reopened" not in result["stages"]
+
+
+def test_project_review_rejects_a_hardlinked_blob(tmp_path):
+    project = tmp_path / "Demo.pscx"
+    project.write_text("synthetic project", encoding="utf-8")
+    task, pin = sample(sidecar_layout(project, create=True)["experiments"])
+    reader = ProjectReview(project)
+    compiled = "Demo.if12/main.f"
+    path = task.root / (task.job["compiled"][compiled] + ".blob")
+    try:
+        (tmp_path / "linked-compiled").hardlink_to(path)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(ValueError, match="unauthorized evidence"):
+        reader.evidence(task.job["job_id"], "compiled", compiled)
+    assert reader.evidence(task.job["job_id"], "logs")["lines"] == ["synthetic"]
+    assert Review(task.root, pin).evidence(task.job["job_id"], "compiled", compiled)["lines"] == ["G = 0.5"]
 
 
 @pytest.mark.parametrize("opts", [{"failed": True}, {"error": "disconnected"}])

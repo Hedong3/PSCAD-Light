@@ -1,4 +1,5 @@
 """Project-adjacent storage paths for PSCAD Light research artifacts."""
+import os
 from pathlib import Path
 import stat
 
@@ -7,16 +8,43 @@ SIDECAR_NAME = ".pscad-light"
 SIDECAR_DIRS = ("scripts", "experiments", "runs", "manifests", "reports")
 
 
+def _direct_stat(path: Path) -> os.stat_result:
+    for item in (*reversed(path.parents), path):
+        info = item.lstat()
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("indirect path")
+    return info
+
+
 def _safe_path(path: Path) -> Path:
     path = Path(path).absolute()
-    for item in (path, *path.parents):
-        try:
-            info = item.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise ValueError("indirect project path")
+    try:
+        _direct_stat(path)
+    except FileNotFoundError:
+        pass
+    except ValueError:
+        raise ValueError("indirect project path") from None
     return path
+
+
+def archive_stat(path: Path) -> os.stat_result:
+    """Inspect a named archive entry without following links to it."""
+    info = _direct_stat(path.absolute())
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError("not a private file")
+    return info
+
+
+def read_archive_file(path: Path, info: os.stat_result) -> bytes:
+    """Read the regular file previously inspected by archive_stat."""
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("not a private file")
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not os.path.samestat(info, opened) or opened.st_nlink > 1:
+            raise ValueError("file changed")
+        return stream.read()
 
 
 def project_file(path) -> Path:

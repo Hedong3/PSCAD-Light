@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
+from .paths import archive_stat, read_archive_file
+
 
 def encode(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
@@ -15,9 +17,10 @@ def digest(data):
     return sha256(data).hexdigest()
 
 
-def checked(path, expected=None):
+def checked(path, expected=None, *, archive=False):
     """Read a file and optionally compare its SHA-256 digest."""
-    data = Path(path).read_bytes()
+    path = Path(path)
+    data = read_archive_file(path, archive_stat(path)) if archive else path.read_bytes()
     if expected is not None and digest(data) != expected:
         raise ValueError("digest mismatch")
     return data
@@ -35,10 +38,10 @@ def atomic(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def blob(root, key):
+def blob(root, key, *, archive=False):
     if not re.fullmatch("[0-9a-f]{64}", key):
         raise ValueError("invalid identifier")
-    return checked(root / (key + ".blob"), key)
+    return checked(root / (key + ".blob"), key, archive=archive)
 
 
 def put(root, data):

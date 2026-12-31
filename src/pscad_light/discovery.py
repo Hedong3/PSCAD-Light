@@ -9,8 +9,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import stat
 
-from .paths import SIDECAR_DIRS, sidecar_layout
+from .paths import SIDECAR_DIRS, archive_stat, read_archive_file, sidecar_layout
 from .store import digest
 
 
@@ -55,11 +56,24 @@ TEXT_LABELS = {
 LABEL_TO_FIELD = {a.casefold(): f for f, aliases in TEXT_LABELS.items() for a in aliases}
 
 
-def _read_optional(path: Path, root: Path, issues: list[str]) -> bytes | None:
+def _entry(path: Path, root: Path, issues: list[str]):
     try:
-        return path.read_bytes() if path.is_file() else None
-    except OSError as exc:
-        issues.append(f"{path.relative_to(root).as_posix()}: {exc}")
+        return archive_stat(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        issues.append(f"{path.relative_to(root).as_posix()}: unreadable or indirect archive entry")
+        return None
+
+
+def _read_optional(path: Path, root: Path, issues: list[str]) -> bytes | None:
+    info = _entry(path, root, issues)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        return read_archive_file(path, info)
+    except (OSError, ValueError):
+        issues.append(f"{path.relative_to(root).as_posix()}: unreadable file")
         return None
 
 
@@ -110,19 +124,26 @@ def _labelled_text(text: str) -> dict[str, object]:
     return result
 
 
-def _children(root: Path, sidecar: Path, issues: list[str]) -> list[Path]:
+def _entries(directory: Path, sidecar: Path, issues: list[str]) -> list[Path]:
+    info = _entry(directory, sidecar, issues)
+    if info is None or not stat.S_ISDIR(info.st_mode):
+        return []
     try:
-        children = sorted(root.iterdir(), key=lambda item: item.name.casefold())
-    except FileNotFoundError:
+        return sorted(directory.iterdir(), key=lambda item: item.name.casefold())
+    except OSError:
+        issues.append(f"{directory.relative_to(sidecar).as_posix()}: unreadable directory")
         return []
-    except OSError as exc:
-        issues.append(f"{root.relative_to(sidecar).as_posix()}: {exc}")
-        return []
+
+
+def _children(root: Path, sidecar: Path, issues: list[str]) -> list[Path]:
     dirs = []
-    for p in children:
-        if p.is_dir():
+    for p in _entries(root, sidecar, issues):
+        info = _entry(p, sidecar, issues)
+        if info is None:
+            continue
+        if stat.S_ISDIR(info.st_mode):
             dirs.append(p)
-        elif not (root == sidecar and p.name == "README.md" and p.is_file()):
+        elif not (root == sidecar and p.name == "README.md" and stat.S_ISREG(info.st_mode)):
             issues.append(f"{p.relative_to(sidecar).as_posix()}: case directory required")
     return dirs
 
@@ -135,11 +156,9 @@ def _candidate_dirs(sidecar: Path, issues: list[str]) -> list[Path]:
     for path in _children(sidecar, sidecar, issues):
         if path.name in known:
             continue
-        try:
-            if any(c.name in CONTEXT_NAMES or c.name.casefold() == "notes" or c.suffix.casefold() in SCRIPT_SUFFIXES for c in path.iterdir()):
-                candidates.append(path)
-        except OSError:
-            continue
+        if any(c.name in CONTEXT_NAMES or c.name.casefold() == "notes" or c.suffix.casefold() in SCRIPT_SUFFIXES
+               for c in _entries(path, sidecar, issues)):
+            candidates.append(path)
     return list({p.relative_to(sidecar).as_posix(): p for p in candidates}.values())
 
 
@@ -179,11 +198,7 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
 
     text_paths = [case / n for n in README_NAMES + NOTE_NAMES]
     notes_dir = case / "notes"
-    if notes_dir.is_dir():
-        try:
-            text_paths.extend(p for p in sorted(notes_dir.iterdir(), key=lambda i: i.name.casefold()) if p.suffix.casefold() == ".md")
-        except OSError as exc:
-            issues.append(f"{notes_dir.relative_to(sidecar).as_posix()}: {exc}")
+    text_paths.extend(p for p in _entries(notes_dir, sidecar, issues) if p.suffix.casefold() == ".md")
     text_values: dict[str, object] = {}
     for path in text_paths:
         if (raw := _read_optional(path, sidecar, issues)) is not None:
@@ -201,7 +216,7 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
             metadata.setdefault("input_sources", sorted(input_files))
         metadata.setdefault("analysis_basis", job.get("analysis_basis"))
         dispatch = job.get("snapshots", {}).get("dispatch") if isinstance(job.get("snapshots"), dict) else None
-        if isinstance(dispatch, str):
+        if isinstance(dispatch, str) and HEX64_RE.fullmatch(dispatch):
             snapshot, _ = _json_file(case / (dispatch + ".blob"), sidecar, issues)
             if snapshot is not None:
                 manifest_hashes.append(snapshot.get(RUN_SHA))
@@ -242,10 +257,11 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
     if context["trusted_note_revision"] == "unknown" and isinstance(note, dict) and isinstance(note.get("record"), str):
         context["trusted_note_revision"] = digest(note_raw)
     if not context["script_entrypoints"]:
-        try:
-            context["script_entrypoints"] = [p.name for p in sorted(case.iterdir(), key=lambda i: i.name.casefold()) if p.is_file() and p.suffix.casefold() in SCRIPT_SUFFIXES]
-        except OSError:
-            pass
+        context["script_entrypoints"] = [
+            p.name for p in _entries(case, sidecar, issues)
+            if p.suffix.casefold() in SCRIPT_SUFFIXES
+            and (info := _entry(p, sidecar, issues)) is not None and stat.S_ISREG(info.st_mode)
+        ]
 
     raw_name = context.pop("name", None)
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() and raw_name.casefold() != "unknown" else case.name
@@ -266,7 +282,7 @@ def list_cases(project_path) -> dict[str, object]:
     """List local case context beside one PSCAD project without side effects."""
     layout = sidecar_layout(project_path, create=False)
     sidecar, issues = layout["root"], []
-    candidates = _candidate_dirs(sidecar, issues) if sidecar.exists() else []
+    candidates = _candidate_dirs(sidecar, issues)
     cases, names = [], set()
     for candidate in candidates:
         case = _scan_case(candidate, sidecar)

@@ -157,11 +157,21 @@ python -B -m pscad_light verify .pscad-light/freeze/experiments/case-123 `
 pscad-light serve $archive $pin
 ```
 
+在同一个 stdio MCP 会话中复查多个工程，可重复传入 `--project`，每项使用独立的 `.pscad-light/` 归档根。
+
+```text
+pscad-light serve-projects --project 01 "path/to/first.pscx" --project 02 "path/to/second.pscx" --project 05B "path/to/third.pscx"
+```
+
+`serve-projects` 的四个工具都要求传入 `project`，可选代号见 `tools/list` 的输入 schema。先用 `notebook` 传 `{"project":"01"}` 查该工程的作业，再在其他调用中同时传入工程代号及对应的 `job_id`。代号按字符串原样匹配，保留前导零。新发布的笔记或修订在下一次调用时可见。
+
+工程级案例发现和复查在枚举或读取前检查路径，跳过或拒绝符号链接、重解析点及存在多个硬链接的归档文件。
+
 四项只读工具均声明 `readOnlyHint=true` 与 `openWorldHint=false`，CLI `read` 与 MCP 共用同一实现：
 
 | 工具 | 参数与读法 |
 | --- | --- |
-| `notebook` | 无参数。工程级 `serve-project` 在 `cases[]` 列出可复查实验及当前修订。单笔记 `serve` 或 `read` 用传入的摘要校验当前笔记。区分 `fields` 中的主张与 `ref` 中的版本、作业和快照。 |
+| `notebook` | `serve-project` 和 `serve-projects` 在 `cases[]` 列出当前工程的可复查实验及修订。`serve` 或 `read` 用传入的摘要校验单笔记。只有 `serve-projects` 需要传 `project`。区分 `fields` 中的主张与 `ref` 中的版本、作业和快照。 |
 | `experiment` | 传 `job_id`。查看 `record.input`、`solver`、`stages`、`missing_or_changed`、`native` 与 `input_status`。 |
 | `evidence` | 传 `job_id` 与 `section`。`events`、`logs` 可直接读；`compiled`/`index` 传原名作 `name`；`model` 传 `stage` 与 `name`，可选 `compare_to` 输出逐行差异。每页最多 200 行。 |
 | `waveform` | 传 `job_id` 与整数数组 `pgb`，返回时间与所选原生文本列。`offset` 从 0 计，每页最多 1000 行。 |

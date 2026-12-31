@@ -10,12 +10,14 @@
 
 | 能力 | 权限范围 | 入口 |
 | --- | --- | --- |
-| 只读实验复查 MCP | 仅读归档或工程旁 `.pscad-light/`，不改工程、不执行脚本 | `serve` / `serve-project` / `read` |
+| 只读实验复查 MCP | 仅读归档或工程旁 `.pscad-light/`，不改工程、不执行脚本 | `serve` / `serve-project` / `serve-projects` / `read` |
 | 记录与脚本冻结 | 仅写入 `.pscad-light/` 侧目录，不修改原始工程文件 | `Capture` / `publish` / `freeze` / `verify` |
 | 按需交互探索 | 在目标 Python 子进程中执行用户传入代码（状态写入 `.pscad-light/runs/_repl/`） | `repl start/exec/status/stop` |
 | 客户端配置投放 | 修改指定 Agent 的 MCP 注册与技能目录 | `setup` / `install-skill` |
 
 `serve <archive> <pin>` 校验单个笔记的固定修订摘要（`<pin>`），适合跨会话或独立交付时的强固定复查；`serve-project` 按当前工作目录只读发现工程旁 `.pscad-light/` 中的全部可复查案例，适合工作区日常浏览。
+
+需要在同一 stdio MCP 会话中复查多个工程时，使用 `serve-projects` [显式指定工程代号与路径](docs/GUIDE.md#只读复查)。
 
 ## 零 PSCAD 快速体验
 

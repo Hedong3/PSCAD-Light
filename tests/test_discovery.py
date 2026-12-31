@@ -131,6 +131,44 @@ def test_list_does_not_scan_outside_project_sidecar(tmp_path):
     assert "secret" not in json.dumps(result)
 
 
+def test_list_skips_linked_case_entries_before_reading(tmp_path, monkeypatch):
+    project_path, sidecar = project(tmp_path)
+    external = tmp_path / "outside"
+    external.mkdir()
+    write_json(external / "case.json", {"name": "external-only"})
+    write_json(external / "dispatch.blob", {"run_manifest_sha256": "b" * 64})
+    (external / "note.md").write_text("Research question: external-only", encoding="utf-8")
+    local = sidecar / "cases" / "local"
+    local.mkdir(parents=True)
+    write_json(local / "case.json", {"research_question": "local evidence"})
+    write_json(local / "job.json", {"snapshots": {"dispatch": str(external / "dispatch")}})
+    (sidecar / "experiments").mkdir()
+    (sidecar / "freeze").mkdir()
+    try:
+        for link in (sidecar / "loose", sidecar / "cases" / "linked",
+                     sidecar / "experiments" / "experiment-linked", sidecar / "freeze" / "experiments",
+                     local / "notes"):
+            link.symlink_to(external, target_is_directory=True)
+        (local / "manifest.json").symlink_to(external / "case.json")
+        (local / "note.md").symlink_to(external / "note.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable")
+
+    def guard(operation):
+        def local_only(path, *args, **kwargs):
+            assert not path.resolve().is_relative_to(external.resolve()), path
+            return operation(path, *args, **kwargs)
+        return local_only
+
+    monkeypatch.setattr(Path, "open", guard(Path.open))
+    monkeypatch.setattr(Path, "iterdir", guard(Path.iterdir))
+    case, = list_cases(project_path)["cases"]
+    assert case["id"] == "cases/local"
+    assert case["context"]["research_question"] == "local evidence"
+    assert case["context"]["run_manifest_sha256"] == "unknown"
+    assert case["sources"] == ["cases/local/case.json", "cases/local/job.json"]
+
+
 def test_list_cli_outputs_stable_json(tmp_path, monkeypatch, capsys):
     project_path, sidecar = project(tmp_path)
     case = sidecar / "demo"

@@ -1,11 +1,16 @@
 import argparse
-from inspect import signature
+from functools import wraps
+from inspect import Parameter, signature
 import json
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+import stat
 import sys
+from types import SimpleNamespace
+from typing import Annotated
 
 from .discovery import list_cases
 from .freeze import freeze, verify
+from .paths import project_file, sidecar_layout
 from .review import ProjectReview, Review
 from .setup import AGENTS, DEFAULT_SOURCE, install_skill, run_setup
 from .store import publish
@@ -15,7 +20,6 @@ JOB_HINT = "Use job_id from notebook.ref.job_id for this note."
 
 
 def serve(review):
-    from functools import wraps
     from mcp.server import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
     from mcp.types import ToolAnnotations
@@ -39,6 +43,61 @@ def serve(review):
 def serve_project(project=None):
     """Serve all reviewable cases beside the current session project."""
     serve(ProjectReview(project or Path.cwd()))
+
+
+def _project_paths(entries):
+    projects, roots, identities = {}, set(), set()
+    for code, path in entries:
+        if (not code.strip() or code in {".", ".."} or "/" in code or "\\" in code
+                or PureWindowsPath(code).drive):
+            raise ValueError("expected a nonempty project code without a path")
+        if code in projects:
+            raise ValueError(f"duplicate project code {code!r}")
+
+        # Validate the selected file too when the input was a project directory.
+        layout = sidecar_layout(project_file(path), create=False)
+        root = layout["root"].resolve()
+        try:
+            info = root.stat()
+            if not stat.S_ISDIR(info.st_mode):
+                raise ValueError("project archive root must be a directory")
+            identity = (True, info.st_dev, info.st_ino)
+        except FileNotFoundError:
+            # Aliases of the same parent also share an archive root that has not been created yet.
+            info = root.parent.stat()
+            identity = (False, info.st_dev, info.st_ino)
+        if root in roots or identity in identities:
+            raise ValueError(f"project {code!r} shares an archive root with another project")
+        roots.add(root)
+        identities.add(identity)
+        projects[code] = layout["project"]
+    return projects
+
+
+def serve_projects(projects):
+    from pydantic import Field
+
+    project_arg = Parameter(
+        "project", Parameter.POSITIONAL_OR_KEYWORD,
+        annotation=Annotated[str, Field(strict=True, json_schema_extra={"enum": list(projects)})],
+    )
+
+    def route(query):
+        @wraps(query)
+        def read(project, **kwargs):
+            if type(project) is not str or project not in projects:
+                raise ValueError("unknown project code")
+            path = projects[project]
+            if not path.is_file():
+                raise ValueError("mapped project file is missing or invalid")
+            return query(ProjectReview(path), **kwargs)
+
+        # Publish the original tool signature with its receiver replaced by the project code.
+        spec = signature(query)
+        read.__signature__ = spec.replace(parameters=[project_arg, *list(spec.parameters.values())[1:]])
+        return read
+
+    serve(SimpleNamespace(**{name: route(getattr(ProjectReview, name)) for name in READ}))
 
 
 def _read(parser, args):
@@ -246,6 +305,9 @@ def main():
             r.add_argument("--python")
         elif name == "stop":
             r.add_argument("--timeout", type=float, default=5)
+    projects_parser = actions.add_parser("serve-projects", help="read-only review of explicitly mapped projects")
+    projects_parser.add_argument("--project", action="append", nargs=2, required=True,
+                                 metavar=("CODE", "PROJECT"), help="map a project code to a PSCAD project file")
     for action in ("serve", "serve-project", "read"):
         sub = actions.add_parser(action)
         if action == "serve-project":
@@ -292,6 +354,12 @@ def main():
         serve(Review(args.directory, args.revision))
     elif args.action == "serve-project":
         serve_project(args.project)
+    elif args.action == "serve-projects":
+        try:
+            projects = _project_paths(args.project)
+        except (OSError, ValueError) as exc:
+            projects_parser.error(str(exc))
+        serve_projects(projects)
     else:
         print(json.dumps(_read(parser, args), allow_nan=False))
 

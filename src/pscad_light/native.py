@@ -4,7 +4,7 @@ import math
 from pathlib import PurePosixPath
 import re
 
-from .store import blob, decode_text
+from .store import decode_text
 
 
 def index(data):
@@ -46,9 +46,9 @@ def rows(data, width):
     return times, result
 
 
-def _line_constants_report(root, key):
+def _line_constants_report(read_blob, key):
     try:
-        data = blob(root, key)
+        data = read_blob(key)
     except (OSError, TypeError, ValueError):
         return False
     return re.match(
@@ -67,7 +67,7 @@ def _output_stem(filename, project):
     return PurePosixPath(filename).stem
 
 
-def read(root, job):
+def read(job, read_blob):
     outputs = job.get("outputs", {})
     settings = job["input"]["settings"]
     table = {}
@@ -79,7 +79,7 @@ def read(root, job):
         stem = _output_stem(settings["output_filename"], job.get("project"))
         if PurePosixPath(key).stem.casefold() != stem.casefold():
             raise ValueError("index name")
-        channels = index(blob(root, outputs[key]))
+        channels = index(read_blob(outputs[key]))
     except ValueError as exc:
         if str(exc).startswith("unsupported text encoding"):
             raise
@@ -108,7 +108,7 @@ def read(root, job):
         for i, c in enumerate(group, 1):
             c.update(file=name, column_after_time=i, available=False)
         try:
-            times, values = rows(blob(root, outputs[name]), len(group))
+            times, values = rows(read_blob(outputs[name]), len(group))
         except (OSError, ValueError, KeyError, InvalidOperation):
             issues.append(f"{name}: missing, invalid or digest mismatch")
             continue
@@ -126,7 +126,7 @@ def read(root, job):
             table[c["pgb"]] = times, values, i
     actual = {k for k in outputs if k.lower().endswith(".out")}
     if not expected <= actual or any(
-        not _line_constants_report(root, outputs[name]) for name in actual - expected
+        not _line_constants_report(read_blob, outputs[name]) for name in actual - expected
     ):
         issues.append("output set mismatch")
     summary["complete"] = not issues
