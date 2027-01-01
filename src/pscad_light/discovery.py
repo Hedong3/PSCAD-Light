@@ -12,7 +12,7 @@ import re
 import stat
 
 from .paths import SIDECAR_DIRS, archive_stat, read_archive_file, sidecar_layout
-from .store import digest
+from .store import digest, is_published_note
 
 
 SCHEMA = "pscad-light.case-list.v1"
@@ -162,17 +162,17 @@ def _candidate_dirs(sidecar: Path, issues: list[str]) -> list[Path]:
     return list({p.relative_to(sidecar).as_posix(): p for p in candidates}.values())
 
 
-def _state(metadata: dict, job: dict | None) -> dict[str, str]:
+def _state(metadata: dict, record_status: str | None) -> dict[str, str]:
     state = {"working": "unknown", "frozen": "unknown", "evidence": "unknown"}
     lifecycle = metadata.get("lifecycle", metadata.get("state"))
     if isinstance(lifecycle, dict):
         state.update({k: "present" if lifecycle[k] not in (False, None, "", "unknown") else "incomplete" for k in state if k in lifecycle})
-    if job is not None:
-        state["evidence"] = "present" if job.get("status") in {"closed", "posthoc"} else "incomplete"
+    if record_status is not None:
+        state["evidence"] = "present" if record_status in {"closed", "posthoc"} else "incomplete"
     return state
 
 
-def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
+def _scan_case(case: Path, sidecar: Path) -> tuple[dict[str, object], bool, list[str]]:
     issues, sources, metadata, freeze_context = [], [], {}, None
     manifest_hashes = []
     for name in MANIFEST_NAMES:
@@ -207,10 +207,20 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
             manifest_hashes.extend(labels.pop(RUN_SHA, []))
             text_values.update(labels)
 
-    job, _ = _json_file(case / "job.json", sidecar, issues)
-    note, note_raw = _json_file(case / "note.json", sidecar, issues)
+    job_path = case / "job.json"
+    job, _ = _json_file(job_path, sidecar, issues)
+    note_path = case / "note.json"
+    note_issues = []
+    note, note_raw = _json_file(note_path, sidecar, note_issues)
+    published = is_published_note(note)
+    record_status = None
     if job is not None:
-        sources.append((case / "job.json").relative_to(sidecar).as_posix())
+        rel = job_path.relative_to(sidecar).as_posix()
+        sources.append(rel)
+        record_status = job.get("status", "unknown")
+        if not isinstance(record_status, str):
+            issues.append(f"{rel}: status must be a string")
+            record_status = "unknown"
         metadata.setdefault("job_id", job.get("job_id"))
         if isinstance(input_files := (job.get("input", {}).get("files") if isinstance(job.get("input"), dict) else None), dict):
             metadata.setdefault("input_sources", sorted(input_files))
@@ -223,8 +233,11 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
                 if isinstance(facts := snapshot.get("facts"), dict):
                     manifest_hashes.append(facts.get(RUN_SHA))
     if note_raw is not None:
-        sources.append((case / "note.json").relative_to(sidecar).as_posix())
-        if isinstance(note, dict):
+        rel = note_path.relative_to(sidecar).as_posix()
+        sources.append(rel)
+        if note is not None:
+            if not published and ("record" in note or {"fields", "ref", "previous"} <= note.keys()):
+                note_issues.append(f"{rel}: invalid note structure")
             if isinstance(note.get("ref"), dict):
                 metadata.setdefault("job_id", note["ref"].get("job_id"))
             note_fields = note.get("fields") if isinstance(note.get("fields"), dict) else {}
@@ -254,7 +267,7 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
     if len(valid) > 1:
         issues.append("conflicting run_manifest_sha256")
     context[RUN_SHA] = next(iter(valid.values())) if len(valid) == 1 else "unknown"
-    if context["trusted_note_revision"] == "unknown" and isinstance(note, dict) and isinstance(note.get("record"), str):
+    if context["trusted_note_revision"] == "unknown" and published:
         context["trusted_note_revision"] = digest(note_raw)
     if not context["script_entrypoints"]:
         context["script_entrypoints"] = [
@@ -265,27 +278,36 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
 
     raw_name = context.pop("name", None)
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() and raw_name.casefold() != "unknown" else case.name
+    issues.extend(note_issues)
     completeness = "complete" if not issues and all(v not in ("unknown", []) for v in context.values()) else "incomplete"
     result = {
         "id": case.relative_to(sidecar).as_posix(), "name": name, "context": context,
-        "state": _state(metadata, job), "record_status": job.get("status", "unknown") if job is not None else "unknown",
+        "state": _state(metadata, record_status), "record_status": record_status if record_status is not None else "unknown",
         "sources": sorted(set(sources), key=str.casefold), "completeness": completeness,
         "issues": sorted(set(issues), key=str.casefold),
     }
     if freeze_context is not None:
         result["freeze"] = freeze_context
         result["state"]["frozen"] = "present"
-    return result
+    return result, published, note_issues
 
 
 def list_cases(project_path) -> dict[str, object]:
     """List local case context beside one PSCAD project without side effects."""
-    layout = sidecar_layout(project_path, create=False)
+    return _list_cases(sidecar_layout(project_path, create=False))
+
+
+def _list_cases(layout: dict[str, Path], *, for_review=False) -> dict[str, object]:
     sidecar, issues = layout["root"], []
     candidates = _candidate_dirs(sidecar, issues)
     cases, names = [], set()
     for candidate in candidates:
-        case = _scan_case(candidate, sidecar)
+        case, published, note_issues = _scan_case(candidate, sidecar)
+        if for_review:
+            issues.extend(note_issues)
+            if published:
+                cases.append(case)
+            continue
         key = case["name"].casefold()
         if key in names:
             issues.append(f"duplicate case name: {case['name']}")

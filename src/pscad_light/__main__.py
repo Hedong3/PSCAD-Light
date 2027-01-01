@@ -114,7 +114,8 @@ def _read(parser, args):
         parser.error("Note or job record missing or unreadable. Check the archive and revision.")
     except ValueError as exc:
         if str(exc) not in {"digest mismatch", "note/version mismatch", "invalid identifier",
-                            "indirect path", "not a private file", "file changed"}:
+                            "invalid note structure", "invalid job record structure", "indirect path",
+                            "not a private file", "file changed"}:
             raise
         parser.error("Cannot verify the note or job record. Check the archive and revision.")
 

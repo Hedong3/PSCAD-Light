@@ -73,6 +73,9 @@ def read(job, read_blob):
     table = {}
     issues = []
     summary = dict(issues=issues, complete=False, channels=[], shards=[])
+    if not isinstance(settings, dict):
+        issues.append("output settings unavailable")
+        return summary, table
     indexes = [key for key in outputs if key.lower().endswith(".inf")]
     try:
         key, = indexes

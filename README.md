@@ -15,9 +15,9 @@
 | 按需交互探索 | 在目标 Python 子进程中执行用户传入代码（状态写入 `.pscad-light/runs/_repl/`） | `repl start/exec/status/stop` |
 | 客户端配置投放 | 修改指定 Agent 的 MCP 注册与技能目录 | `setup` / `install-skill` |
 
-`serve <archive> <pin>` 校验单个笔记的固定修订摘要（`<pin>`），适合跨会话或独立交付时的强固定复查；`serve-project` 按当前工作目录只读发现工程旁 `.pscad-light/` 中的全部可复查案例，适合工作区日常浏览。
+`serve <archive> <pin>` 用可信摘要校验单份笔记的固定修订。`serve-project [project]` 在启动时发现一个工程旁 `.pscad-light/` 中可复查的案例，默认使用当前工作目录。
 
-需要在同一 stdio MCP 会话中复查多个工程时，使用 `serve-projects` [显式指定工程代号与路径](docs/GUIDE.md#只读复查)。
+需要在同一 stdio MCP 会话中复查多个工程时，用 `serve-projects` 配置工程白名单，每次工具调用显式传入工程代号。见[只读复查](docs/GUIDE.md#只读复查)。
 
 ## 零 PSCAD 快速体验
 
@@ -39,7 +39,7 @@ python -B -m pscad_light serve <archive> <pin>
 ## 核心功能
 
 - **只读实验复查 MCP**：提供 `notebook`、`experiment`、`evidence`、`waveform` 4 个只读工具，按固定修订核对实验笔记、输入参数、编译与运行日志、模型逐行 Diff 以及原生 `.inf/.out` 波形数据。
-- **工程旁案例发现**：通过 `list` / `serve-project` 只读发现工程目录旁 `.pscad-light/` 下的实验归档、笔记与冻结清单。
+- **工程旁案例发现**：`list` 发现 `.pscad-light/` 下的案例资料及冻结清单，`serve-project` 复查已发布的实验笔记及关联证据。
 - **脚本冻结与验真**：通过 `freeze` / `verify` 冻结实验或分析脚本并生成 SHA-256 清单，事后核对归属、防止结果串档。
 - **随包避坑 Skill**：通过 `install-skill` 一键导出内置 `pscad-sdk-edit` 技能与 4 份参考文档，辅助编写 PSCAD SDK 脚本。
 - **按需交互探索**：通过 `repl start/exec/status/stop` 在 `.pscad-light/runs/_repl/` 复用短生命周期 `ipykernel`（零新增依赖，默认空闲 30 分钟自动退出，退出不强杀 PSCAD 窗口）。

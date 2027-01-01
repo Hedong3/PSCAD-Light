@@ -6,7 +6,7 @@ from pathlib import Path
 from . import native
 from .record import terminal
 from .paths import sidecar_layout
-from .store import blob, checked, decode_text, digest, encode
+from .store import NOTE_REF_FIELDS, blob, checked, decode_text, digest, encode, is_published_note
 
 
 class Review:
@@ -14,13 +14,35 @@ class Review:
         self.root = Path(root)
         self._project_archive = project_archive
         self.note = json.loads(checked(self.root / "note.json", pin, archive=project_archive))
+        if not is_published_note(self.note):
+            raise ValueError("invalid note structure")
         self.job = json.loads(self._blob(self.note["record"]))
         j = self.job
-        ref = {k: j[k] for k in ("job_id", "run_id", "snapshot_id", "input_id")}
+        if not isinstance(j, dict):
+            raise ValueError("invalid job record structure")
+        ref = {k: j.get(k) for k in NOTE_REF_FIELDS}
+        if (any(not isinstance(value, str) or not value for value in ref.values())
+                or not isinstance(j.get("status"), str)
+                or not isinstance(j.get("snapshots"), dict)):
+            raise ValueError("invalid job record structure")
+        version = j.get("input")
+        if (not isinstance(version, dict) or "settings" not in version
+                or any(not isinstance(version.get(k), dict) for k in ("files", "dependencies"))):
+            raise ValueError("invalid job record structure")
+        try:
+            input_id = digest(encode(version))
+        except ValueError:
+            raise ValueError("invalid job record structure") from None
         stage = "posthoc" if j["status"] == "posthoc" else "dispatch"
-        if (ref != self.note["ref"] or j["snapshot_id"] != j["snapshots"][stage]
-                or j["input_id"] != digest(encode(j["input"]))):
+        if (ref != self.note["ref"] or j["snapshot_id"] != j["snapshots"].get(stage)
+                or j["input_id"] != input_id):
             raise ValueError("note/version mismatch")
+        events = j.get("events")
+        if (any(not isinstance(j.get(k, {}), dict) for k in ("compiled", "outputs"))
+                or not isinstance(j.get("gaps"), list) or not isinstance(events, list)
+                or any(not isinstance(e, dict) or "name" not in e or "status" not in e for e in events)
+                or "solver" not in j or "project" not in j):
+            raise ValueError("invalid job record structure")
         self.pin = pin
 
     def notebook(self) -> dict[str, object]:
@@ -31,7 +53,10 @@ class Review:
         return blob(self.root, key, archive=self._project_archive)
 
     def _snapshot(self, stage):
-        return json.loads(self._blob(self.job["snapshots"][stage]))
+        snap = json.loads(self._blob(self.job["snapshots"][stage]))
+        if not isinstance(snap, dict) or not isinstance(snap.get("files"), dict):
+            raise ValueError("invalid snapshot structure")
+        return snap
 
     def _check(self, job_id):
         if job_id != self.job["job_id"]:
@@ -50,7 +75,7 @@ class Review:
                 missing.append(stage)
                 continue
             for name, key in snap["files"].items():
-                if key in verified:
+                if isinstance(key, str) and key in verified:
                     continue
                 try:
                     self._blob(key)
@@ -170,37 +195,38 @@ class ProjectReview:
     """Read reviewable cases beside one project for the current session."""
 
     def __init__(self, project):
-        from .discovery import list_cases
+        from .discovery import _list_cases
 
         self.layout = sidecar_layout(project, create=False)
-        listing = list_cases(project)
+        listing = _list_cases(self.layout, for_review=True)
         self.project = listing["project"]
         self.sidecar = listing["sidecar"]
         self.issues = list(listing.get("issues", []))
         self.warnings = []
         self._reviews = {}
         self._cases = []
+        names = set()
         for item in listing["cases"]:
             case_id = item["id"]
             directory = self.layout["root"] / case_id
             note_path = directory / "note.json"
-            if note_path.relative_to(self.layout["root"]).as_posix() not in item["sources"]:
-                continue
             try:
                 note_pin = digest(checked(note_path, archive=True))
                 reader = Review(directory, note_pin, project_archive=True)
-            except (FileNotFoundError, NotADirectoryError, PermissionError,
-                    OSError, ValueError, json.JSONDecodeError):
-                self.issues.append(f"{case_id}: unreadable review record")
+            except (OSError, ValueError):
+                self.issues.append(f"{case_id}/note.json: unreadable review record")
                 continue
-            job_id = reader.job.get("job_id")
-            if not isinstance(job_id, str) or not job_id:
+            key = item["name"].casefold()
+            if key in names:
+                self.issues.append(f"duplicate case name: {item['name']}")
                 continue
+            job_id = reader.job["job_id"]
             if job_id in self._reviews:
                 msg = f"{case_id}: duplicate job_id {job_id} skipped"
                 self.warnings.append(msg)
                 self.issues.append(msg)
                 continue
+            names.add(key)
             self._reviews[job_id] = reader
             self._cases.append((case_id, reader))
 

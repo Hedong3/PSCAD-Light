@@ -9,6 +9,33 @@ from uuid import uuid4
 from .paths import archive_stat, read_archive_file
 
 
+NOTE_FIELDS = {"question", "change", "observations", "interpretation", "unknowns"}
+NOTE_REF_FIELDS = ("job_id", "run_id", "snapshot_id", "input_id")
+
+
+def _valid_note_fields(fields):
+    return isinstance(fields, dict) and fields.keys() == NOTE_FIELDS and all(
+        isinstance(value, str) for value in fields.values()
+    )
+
+
+def _valid_blob_id(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
+def is_published_note(note):
+    """Recognize the publish envelope before following its record reference."""
+    if (not isinstance(note, dict) or "revision" in note or "previous" not in note
+            or not _valid_note_fields(note.get("fields")) or not _valid_blob_id(note.get("record"))):
+        return False
+    ref = note.get("ref")
+    previous = note["previous"]
+    return (isinstance(ref, dict) and ref.keys() == set(NOTE_REF_FIELDS)
+            and all(isinstance(value, str) and value for value in ref.values())
+            and _valid_blob_id(ref["snapshot_id"]) and _valid_blob_id(ref["input_id"])
+            and (previous is None or _valid_blob_id(previous)))
+
+
 def encode(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
 
@@ -39,7 +66,7 @@ def atomic(path, data):
 
 
 def blob(root, key, *, archive=False):
-    if not re.fullmatch("[0-9a-f]{64}", key):
+    if not _valid_blob_id(key):
         raise ValueError("invalid identifier")
     return checked(root / (key + ".blob"), key, archive=archive)
 
@@ -78,9 +105,7 @@ def publish(root, fields, previous=None):
         current = digest(checked(note)) if note.exists() else None
         if previous != current:
             raise ValueError("note conflict")
-        if set(fields) != {"question", "change", "observations", "interpretation", "unknowns"} or not all(
-            isinstance(v, str) for v in fields.values()
-        ):
+        if set(fields) != NOTE_FIELDS or not all(isinstance(v, str) for v in fields.values()):
             raise ValueError("invalid note fields")
         raw = checked(root / "job.json")
         job = json.loads(raw)
@@ -88,7 +113,7 @@ def publish(root, fields, previous=None):
             raise ValueError("job unresolved or rejected")
         if current and json.loads(checked(note, current))["record"] != digest(raw):
             raise ValueError("job changed")
-        ref = {k: job[k] for k in ("job_id", "run_id", "snapshot_id", "input_id")}
+        ref = {k: job[k] for k in NOTE_REF_FIELDS}
         data = encode(dict(fields=fields, ref=ref, record=put(root, raw), previous=current))
         atomic(note, data)
         return digest(data)
