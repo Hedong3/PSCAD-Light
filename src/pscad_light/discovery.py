@@ -9,9 +9,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import stat
 
-from .paths import SIDECAR_DIRS, sidecar_layout
-from .store import digest
+from .paths import SIDECAR_DIRS, archive_stat, read_archive_file, sidecar_layout
+from .store import digest, is_published_note
 
 
 SCHEMA = "pscad-light.case-list.v1"
@@ -55,11 +56,24 @@ TEXT_LABELS = {
 LABEL_TO_FIELD = {a.casefold(): f for f, aliases in TEXT_LABELS.items() for a in aliases}
 
 
-def _read_optional(path: Path, root: Path, issues: list[str]) -> bytes | None:
+def _entry(path: Path, root: Path, issues: list[str]):
     try:
-        return path.read_bytes() if path.is_file() else None
-    except OSError as exc:
-        issues.append(f"{path.relative_to(root).as_posix()}: {exc}")
+        return archive_stat(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        issues.append(f"{path.relative_to(root).as_posix()}: unreadable or indirect archive entry")
+        return None
+
+
+def _read_optional(path: Path, root: Path, issues: list[str]) -> bytes | None:
+    info = _entry(path, root, issues)
+    if info is None or not stat.S_ISREG(info.st_mode):
+        return None
+    try:
+        return read_archive_file(path, info)
+    except (OSError, ValueError):
+        issues.append(f"{path.relative_to(root).as_posix()}: unreadable file")
         return None
 
 
@@ -110,19 +124,26 @@ def _labelled_text(text: str) -> dict[str, object]:
     return result
 
 
-def _children(root: Path, sidecar: Path, issues: list[str]) -> list[Path]:
+def _entries(directory: Path, sidecar: Path, issues: list[str]) -> list[Path]:
+    info = _entry(directory, sidecar, issues)
+    if info is None or not stat.S_ISDIR(info.st_mode):
+        return []
     try:
-        children = sorted(root.iterdir(), key=lambda item: item.name.casefold())
-    except FileNotFoundError:
+        return sorted(directory.iterdir(), key=lambda item: item.name.casefold())
+    except OSError:
+        issues.append(f"{directory.relative_to(sidecar).as_posix()}: unreadable directory")
         return []
-    except OSError as exc:
-        issues.append(f"{root.relative_to(sidecar).as_posix()}: {exc}")
-        return []
+
+
+def _children(root: Path, sidecar: Path, issues: list[str]) -> list[Path]:
     dirs = []
-    for p in children:
-        if p.is_dir():
+    for p in _entries(root, sidecar, issues):
+        info = _entry(p, sidecar, issues)
+        if info is None:
+            continue
+        if stat.S_ISDIR(info.st_mode):
             dirs.append(p)
-        elif not (root == sidecar and p.name == "README.md" and p.is_file()):
+        elif not (root == sidecar and p.name == "README.md" and stat.S_ISREG(info.st_mode)):
             issues.append(f"{p.relative_to(sidecar).as_posix()}: case directory required")
     return dirs
 
@@ -135,25 +156,23 @@ def _candidate_dirs(sidecar: Path, issues: list[str]) -> list[Path]:
     for path in _children(sidecar, sidecar, issues):
         if path.name in known:
             continue
-        try:
-            if any(c.name in CONTEXT_NAMES or c.name.casefold() == "notes" or c.suffix.casefold() in SCRIPT_SUFFIXES for c in path.iterdir()):
-                candidates.append(path)
-        except OSError:
-            continue
+        if any(c.name in CONTEXT_NAMES or c.name.casefold() == "notes" or c.suffix.casefold() in SCRIPT_SUFFIXES
+               for c in _entries(path, sidecar, issues)):
+            candidates.append(path)
     return list({p.relative_to(sidecar).as_posix(): p for p in candidates}.values())
 
 
-def _state(metadata: dict, job: dict | None) -> dict[str, str]:
+def _state(metadata: dict, record_status: str | None) -> dict[str, str]:
     state = {"working": "unknown", "frozen": "unknown", "evidence": "unknown"}
     lifecycle = metadata.get("lifecycle", metadata.get("state"))
     if isinstance(lifecycle, dict):
         state.update({k: "present" if lifecycle[k] not in (False, None, "", "unknown") else "incomplete" for k in state if k in lifecycle})
-    if job is not None:
-        state["evidence"] = "present" if job.get("status") in {"closed", "posthoc"} else "incomplete"
+    if record_status is not None:
+        state["evidence"] = "present" if record_status in {"closed", "posthoc"} else "incomplete"
     return state
 
 
-def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
+def _scan_case(case: Path, sidecar: Path) -> tuple[dict[str, object], bool, list[str]]:
     issues, sources, metadata, freeze_context = [], [], {}, None
     manifest_hashes = []
     for name in MANIFEST_NAMES:
@@ -179,11 +198,7 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
 
     text_paths = [case / n for n in README_NAMES + NOTE_NAMES]
     notes_dir = case / "notes"
-    if notes_dir.is_dir():
-        try:
-            text_paths.extend(p for p in sorted(notes_dir.iterdir(), key=lambda i: i.name.casefold()) if p.suffix.casefold() == ".md")
-        except OSError as exc:
-            issues.append(f"{notes_dir.relative_to(sidecar).as_posix()}: {exc}")
+    text_paths.extend(p for p in _entries(notes_dir, sidecar, issues) if p.suffix.casefold() == ".md")
     text_values: dict[str, object] = {}
     for path in text_paths:
         if (raw := _read_optional(path, sidecar, issues)) is not None:
@@ -192,24 +207,37 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
             manifest_hashes.extend(labels.pop(RUN_SHA, []))
             text_values.update(labels)
 
-    job, _ = _json_file(case / "job.json", sidecar, issues)
-    note, note_raw = _json_file(case / "note.json", sidecar, issues)
+    job_path = case / "job.json"
+    job, _ = _json_file(job_path, sidecar, issues)
+    note_path = case / "note.json"
+    note_issues = []
+    note, note_raw = _json_file(note_path, sidecar, note_issues)
+    published = is_published_note(note)
+    record_status = None
     if job is not None:
-        sources.append((case / "job.json").relative_to(sidecar).as_posix())
+        rel = job_path.relative_to(sidecar).as_posix()
+        sources.append(rel)
+        record_status = job.get("status", "unknown")
+        if not isinstance(record_status, str):
+            issues.append(f"{rel}: status must be a string")
+            record_status = "unknown"
         metadata.setdefault("job_id", job.get("job_id"))
         if isinstance(input_files := (job.get("input", {}).get("files") if isinstance(job.get("input"), dict) else None), dict):
             metadata.setdefault("input_sources", sorted(input_files))
         metadata.setdefault("analysis_basis", job.get("analysis_basis"))
         dispatch = job.get("snapshots", {}).get("dispatch") if isinstance(job.get("snapshots"), dict) else None
-        if isinstance(dispatch, str):
+        if isinstance(dispatch, str) and HEX64_RE.fullmatch(dispatch):
             snapshot, _ = _json_file(case / (dispatch + ".blob"), sidecar, issues)
             if snapshot is not None:
                 manifest_hashes.append(snapshot.get(RUN_SHA))
                 if isinstance(facts := snapshot.get("facts"), dict):
                     manifest_hashes.append(facts.get(RUN_SHA))
     if note_raw is not None:
-        sources.append((case / "note.json").relative_to(sidecar).as_posix())
-        if isinstance(note, dict):
+        rel = note_path.relative_to(sidecar).as_posix()
+        sources.append(rel)
+        if note is not None:
+            if not published and ("record" in note or {"fields", "ref", "previous"} <= note.keys()):
+                note_issues.append(f"{rel}: invalid note structure")
             if isinstance(note.get("ref"), dict):
                 metadata.setdefault("job_id", note["ref"].get("job_id"))
             note_fields = note.get("fields") if isinstance(note.get("fields"), dict) else {}
@@ -239,37 +267,47 @@ def _scan_case(case: Path, sidecar: Path) -> dict[str, object]:
     if len(valid) > 1:
         issues.append("conflicting run_manifest_sha256")
     context[RUN_SHA] = next(iter(valid.values())) if len(valid) == 1 else "unknown"
-    if context["trusted_note_revision"] == "unknown" and isinstance(note, dict) and isinstance(note.get("record"), str):
+    if context["trusted_note_revision"] == "unknown" and published:
         context["trusted_note_revision"] = digest(note_raw)
     if not context["script_entrypoints"]:
-        try:
-            context["script_entrypoints"] = [p.name for p in sorted(case.iterdir(), key=lambda i: i.name.casefold()) if p.is_file() and p.suffix.casefold() in SCRIPT_SUFFIXES]
-        except OSError:
-            pass
+        context["script_entrypoints"] = [
+            p.name for p in _entries(case, sidecar, issues)
+            if p.suffix.casefold() in SCRIPT_SUFFIXES
+            and (info := _entry(p, sidecar, issues)) is not None and stat.S_ISREG(info.st_mode)
+        ]
 
     raw_name = context.pop("name", None)
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() and raw_name.casefold() != "unknown" else case.name
+    issues.extend(note_issues)
     completeness = "complete" if not issues and all(v not in ("unknown", []) for v in context.values()) else "incomplete"
     result = {
         "id": case.relative_to(sidecar).as_posix(), "name": name, "context": context,
-        "state": _state(metadata, job), "record_status": job.get("status", "unknown") if job is not None else "unknown",
+        "state": _state(metadata, record_status), "record_status": record_status if record_status is not None else "unknown",
         "sources": sorted(set(sources), key=str.casefold), "completeness": completeness,
         "issues": sorted(set(issues), key=str.casefold),
     }
     if freeze_context is not None:
         result["freeze"] = freeze_context
         result["state"]["frozen"] = "present"
-    return result
+    return result, published, note_issues
 
 
 def list_cases(project_path) -> dict[str, object]:
     """List local case context beside one PSCAD project without side effects."""
-    layout = sidecar_layout(project_path, create=False)
+    return _list_cases(sidecar_layout(project_path, create=False))
+
+
+def _list_cases(layout: dict[str, Path], *, for_review=False) -> dict[str, object]:
     sidecar, issues = layout["root"], []
-    candidates = _candidate_dirs(sidecar, issues) if sidecar.exists() else []
+    candidates = _candidate_dirs(sidecar, issues)
     cases, names = [], set()
     for candidate in candidates:
-        case = _scan_case(candidate, sidecar)
+        case, published, note_issues = _scan_case(candidate, sidecar)
+        if for_review:
+            issues.extend(note_issues)
+            if published:
+                cases.append(case)
+            continue
         key = case["name"].casefold()
         if key in names:
             issues.append(f"duplicate case name: {case['name']}")

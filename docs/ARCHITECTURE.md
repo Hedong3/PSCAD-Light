@@ -8,10 +8,10 @@ PSCAD 工程 → `.pscad-light/runs/` 独占副本 → 官方 SDK → Capture �
 
 - [record.py](../src/pscad_light/record.py)：只记录调用方传入的事实与事件。每次请求占用独立目录，断连先查原请求号，终态、输入版本和输出完整性分别核对。
 - [store.py](../src/pscad_light/store.py)：将笔记绑定到已终结的实验记录，更新时校验上一修订摘要并原子替换。
-- [__main__.py](../src/pscad_light/__main__.py) 与 [review.py](../src/pscad_light/review.py)：CLI 与只读 stdio MCP 共用同一套只读查询核心。`serve-project` 按当前工作目录定位工程旁的多份笔记，`serve <archive> <pin>` 提供单笔记独立复查入口。
+- CLI 与只读 stdio MCP 共用查询核心。`setup` 和插件默认启动 `serve-project`，按显式路径或工作目录在启动时发现单个工程。`serve-projects` 启动时校验白名单及各自的侧目录，每次用显式 `project` 代号重新发现所选工程。`notebook.issues` 报告已发现案例中被拒绝的笔记路径、损坏的发布笔记及无法装载的关联作业记录。工程复查按发现顺序收录装载成功且案例名、作业号均未被占用的记录。`serve <archive> <pin>` 和 `read <archive> <pin> …` 校验单份笔记的固定修订及作业关联。[CLI](../src/pscad_light/__main__.py) · [复查实现](../src/pscad_light/review.py)
 - [native.py](../src/pscad_light/native.py)：按 PGB 顺序和时间轴核对原生 `.inf/.out` 分片。缺件或冲突时保留局部读数，仅在归属成立时把波形归到该作业名下。
 - [freeze.py](../src/pscad_light/freeze.py)：旁路脚本冻结工具，仅复制显式声明的入口、模块和配置到 `.pscad-light/freeze/experiments/`，以 `manifest schema_version=1` 记录摘要、输入与参数口径；`verify` 只读核对文件摘要与关联键，不执行脚本、不加载 SDK、不把源码写入 `.blob`。
-- [discovery.py](../src/pscad_light/discovery.py)：工程侧只读案例发现入口（`pscad-light list`），枚举 `.pscad-light/` 下的案例目录与既有实验记录，返回稳定 JSON 的上下文、来源与状态，不执行脚本、不建索引、不扫工程外目录。
+- `pscad-light list` 只读枚举 `.pscad-light/` 下的案例与既有实验记录，返回 JSON 上下文、来源、状态与问题。扫描跳过侧目录根部的常规 `README.md` 文件，并汇总显式清单、案例文档、笔记、派发快照顶层和 `dispatch.facts` 中的运行清单摘要。[发现实现](../src/pscad_light/discovery.py)
 
 ## 工程侧科研布局
 
@@ -45,7 +45,7 @@ PSCAD 工程 → `.pscad-light/runs/` 独占副本 → 官方 SDK → Capture �
 ### v0.2.x 案例发现与真实复算
 
 - **目标**　让发现结果准确指向已有记录，确认接手方法能用于真实研究。
-- **任务**　补读 `dispatch.facts.run_manifest_sha256`，保留显式清单和既有快照来源，消除侧目录根部 README 的目录误报。先核对合成记录，再经授权用真实工程档案离线复算故障恢复时间。
+- **任务**　经授权用真实工程档案离线复算故障恢复时间。
 - **进阶证据**　同源时 `list` 与 `experiment` 的已记录摘要一致，冲突明示，缺失标为未知。复算能追到输入修订、脚本、测点与参数，按事先约定的口径解释原结果或差异。
 - **暂缓**　摘要一致只证明关联。按复盘需要再评估保存旧稿，`previous` 摘要无法恢复未留存的正文。
 

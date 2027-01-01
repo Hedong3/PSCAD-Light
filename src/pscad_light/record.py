@@ -43,7 +43,10 @@ def terminal(events, project):
         return "unknown"
     if any(e.get("project") != project for e in edges[1:3]):
         return "unknown"
-    tasks = [e.get("detail", {}).get("Task") for e in edges]
+    details = [e.get("detail", {}) for e in edges]
+    if any(not isinstance(detail, dict) for detail in details):
+        return "unknown"
+    tasks = [detail.get("Task") for detail in details]
     if tasks != tasks[::-1]:
         return "unknown"
     return "succeeded" if all(e.get("success") == "true" for e in edges) else "unknown"

@@ -6,28 +6,58 @@ from pathlib import Path
 from . import native
 from .record import terminal
 from .paths import sidecar_layout
-from .store import blob, checked, decode_text, digest, encode
+from .store import NOTE_REF_FIELDS, blob, checked, decode_text, digest, encode, is_published_note
 
 
 class Review:
-    def __init__(self, root, pin):
+    def __init__(self, root, pin, *, project_archive=False):
         self.root = Path(root)
-        self.note = json.loads(checked(self.root / "note.json", pin))
-        self.job = json.loads(blob(self.root, self.note["record"]))
+        self._project_archive = project_archive
+        self.note = json.loads(checked(self.root / "note.json", pin, archive=project_archive))
+        # Fixed revisions validate the input ID against the job's recomputed digest below.
+        if not is_published_note(self.note, check_input_id=project_archive):
+            raise ValueError("invalid note structure")
+        self.job = json.loads(self._blob(self.note["record"]))
         j = self.job
-        ref = {k: j[k] for k in ("job_id", "run_id", "snapshot_id", "input_id")}
+        if not isinstance(j, dict):
+            raise ValueError("invalid job record structure")
+        ref = {k: j.get(k) for k in NOTE_REF_FIELDS}
+        if (any(not isinstance(value, str) or not value for value in ref.values())
+                or not isinstance(j.get("status"), str)
+                or not isinstance(j.get("snapshots"), dict)):
+            raise ValueError("invalid job record structure")
+        version = j.get("input")
+        if (not isinstance(version, dict) or "settings" not in version
+                or any(not isinstance(version.get(k), dict) for k in ("files", "dependencies"))):
+            raise ValueError("invalid job record structure")
+        try:
+            input_id = digest(encode(version))
+        except ValueError:
+            raise ValueError("invalid job record structure") from None
         stage = "posthoc" if j["status"] == "posthoc" else "dispatch"
-        if (ref != self.note["ref"] or j["snapshot_id"] != j["snapshots"][stage]
-                or j["input_id"] != digest(encode(j["input"]))):
+        if (ref != self.note["ref"] or j["snapshot_id"] != j["snapshots"].get(stage)
+                or j["input_id"] != input_id):
             raise ValueError("note/version mismatch")
+        events = j.get("events")
+        if (any(not isinstance(j.get(k, {}), dict) for k in ("compiled", "outputs"))
+                or not isinstance(j.get("gaps"), list) or not isinstance(events, list)
+                or any(not isinstance(e, dict) or "name" not in e or "status" not in e for e in events)
+                or "solver" not in j or "project" not in j):
+            raise ValueError("invalid job record structure")
         self.pin = pin
 
     def notebook(self) -> dict[str, object]:
         """Start here. Author statements are claims. Use ref.job_id to inspect the evidence."""
         return dict(revision=self.pin, **self.note)
 
+    def _blob(self, key):
+        return blob(self.root, key, archive=self._project_archive)
+
     def _snapshot(self, stage):
-        return json.loads(blob(self.root, self.job["snapshots"][stage]))
+        snap = json.loads(self._blob(self.job["snapshots"][stage]))
+        if not isinstance(snap, dict) or not isinstance(snap.get("files"), dict):
+            raise ValueError("invalid snapshot structure")
+        return snap
 
     def _check(self, job_id):
         if job_id != self.job["job_id"]:
@@ -46,10 +76,10 @@ class Review:
                 missing.append(stage)
                 continue
             for name, key in snap["files"].items():
-                if key in verified:
+                if isinstance(key, str) and key in verified:
                     continue
                 try:
-                    blob(self.root, key)
+                    self._blob(key)
                     verified.add(key)
                 except (ValueError, OSError):
                     missing.append(f"{stage}/{name}")
@@ -59,7 +89,7 @@ class Review:
             try:
                 if not key:
                     raise ValueError("missing")
-                blob(self.root, key)
+                self._blob(key)
             except (ValueError, OSError):
                 missing.append(name)
         if not j.get("compiled"):
@@ -72,7 +102,7 @@ class Review:
     def experiment(self, job_id: str) -> dict[str, object]:
         """Input and job receipt, observed SDK facts by stage, artifact names, PGB and gaps."""
         self._check(job_id)
-        return self._report(native.read(self.root, self.job)[0])
+        return self._report(native.read(self.job, self._blob)[0])
 
     def _report(self, native_info):
         j = self.job
@@ -120,12 +150,12 @@ class Review:
                 key = j["logs"]
             else:
                 raise ValueError("unknown section")
-            lines = decode_text(blob(self.root, key)).splitlines()
+            lines = decode_text(self._blob(key)).splitlines()
             ids = [key]
             if compare_to and section == "model":
                 other = self._snapshot(compare_to)["files"][name]
                 ids.append(other)
-                lines = list(difflib.unified_diff(lines, decode_text(blob(self.root, other)).splitlines(),
+                lines = list(difflib.unified_diff(lines, decode_text(self._blob(other)).splitlines(),
                                                   stage, compare_to, lineterm=""))
         except ValueError as exc:
             if str(exc).startswith("unsupported text encoding"):
@@ -146,7 +176,7 @@ class Review:
                 or len(pgb) != len(set(pgb)) or any(type(i) is not int for i in pgb)
                 or type(summary) is not bool or type(step) is not int or step < 1):
             raise ValueError("invalid page or PGB selection")
-        info, table = native.read(self.root, self.job)
+        info, table = native.read(self.job, self._blob)
         report = self._report(info)
         if any(i not in table for i in pgb):
             raise ValueError("unavailable or changed column")
@@ -166,37 +196,38 @@ class ProjectReview:
     """Read reviewable cases beside one project for the current session."""
 
     def __init__(self, project):
-        from .discovery import list_cases
+        from .discovery import _list_cases
 
         self.layout = sidecar_layout(project, create=False)
-        listing = list_cases(project)
+        listing = _list_cases(self.layout, for_review=True)
         self.project = listing["project"]
         self.sidecar = listing["sidecar"]
         self.issues = list(listing.get("issues", []))
         self.warnings = []
         self._reviews = {}
         self._cases = []
+        names = set()
         for item in listing["cases"]:
             case_id = item["id"]
             directory = self.layout["root"] / case_id
             note_path = directory / "note.json"
-            if not note_path.is_file():
-                continue
             try:
-                note_pin = digest(checked(note_path))
-                reader = Review(directory, note_pin)
-            except (FileNotFoundError, NotADirectoryError, PermissionError,
-                    OSError, ValueError, json.JSONDecodeError):
-                self.issues.append(f"{case_id}: unreadable review record")
+                note_pin = digest(checked(note_path, archive=True))
+                reader = Review(directory, note_pin, project_archive=True)
+            except (OSError, ValueError):
+                self.issues.append(f"{case_id}/note.json: unreadable review record")
                 continue
-            job_id = reader.job.get("job_id")
-            if not isinstance(job_id, str) or not job_id:
+            key = item["name"].casefold()
+            if key in names:
+                self.issues.append(f"duplicate case name: {item['name']}")
                 continue
+            job_id = reader.job["job_id"]
             if job_id in self._reviews:
                 msg = f"{case_id}: duplicate job_id {job_id} skipped"
                 self.warnings.append(msg)
                 self.issues.append(msg)
                 continue
+            names.add(key)
             self._reviews[job_id] = reader
             self._cases.append((case_id, reader))
 
