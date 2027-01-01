@@ -23,7 +23,7 @@ def _valid_blob_id(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
 
-def is_published_note(note):
+def is_published_note(note, *, check_input_id=True):
     """Recognize the publish envelope before following its record reference."""
     if (not isinstance(note, dict) or "revision" in note or "previous" not in note
             or not _valid_note_fields(note.get("fields")) or not _valid_blob_id(note.get("record"))):
@@ -32,7 +32,8 @@ def is_published_note(note):
     previous = note["previous"]
     return (isinstance(ref, dict) and ref.keys() == set(NOTE_REF_FIELDS)
             and all(isinstance(value, str) and value for value in ref.values())
-            and _valid_blob_id(ref["snapshot_id"]) and _valid_blob_id(ref["input_id"])
+            and _valid_blob_id(ref["snapshot_id"])
+            and (not check_input_id or _valid_blob_id(ref["input_id"]))
             and (previous is None or _valid_blob_id(previous)))
 
 

@@ -14,7 +14,8 @@ class Review:
         self.root = Path(root)
         self._project_archive = project_archive
         self.note = json.loads(checked(self.root / "note.json", pin, archive=project_archive))
-        if not is_published_note(self.note):
+        # Fixed revisions validate the input ID against the job's recomputed digest below.
+        if not is_published_note(self.note, check_input_id=project_archive):
             raise ValueError("invalid note structure")
         self.job = json.loads(self._blob(self.note["record"]))
         j = self.job
